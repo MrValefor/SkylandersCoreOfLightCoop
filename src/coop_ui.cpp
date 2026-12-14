@@ -48,6 +48,10 @@ CoopScreen::~CoopScreen() {
 #endif
 }
 
+bool CoopScreen::streaming() {
+  return coop::GuestRunning() && coop::GuestStatus().state == coop::State::kConnected;
+}
+
 void CoopScreen::Init(ImFont* regular, ImFont* bold) {
   regular_ = regular;
   bold_ = bold;

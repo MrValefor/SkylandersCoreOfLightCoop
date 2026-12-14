@@ -3254,6 +3254,12 @@ bool LauncherUi::DrawHubUpdate(float width, float height) {
 }
 
 bool LauncherUi::DrawScreens(float width, float height) {
+  // A joined guest sees the host's game over everything else (a first start's Welcome page too).
+  if (coop_screen_.streaming()) {
+    if (!coop_screen_.is_open()) coop_screen_.Open();
+    coop_screen_.Draw(width, height);
+    return true;
+  }
   // The disc browser closed without a disc for the language: the next one it opens for is a disc.
   if (browse_for_language_ && !browser_.is_open()) {
     browse_for_language_ = false;

@@ -177,8 +177,8 @@ bool Handshake(Host& h, Connection& c, std::string& why) {
   c.SetReadTimeout(5000);
   uint8_t type = 0;
   std::vector<uint8_t> payload;
-  if (!c.Read(type, payload, kMaxHandshakeMessage) || type != kHello || payload.size() < 6 ||
-      Get32(payload.data()) != kMagic) {
+  if (!c.Read(type, payload, kMaxHandshakeMessage)) return false;  // closed without a word: a guest's spare attempt
+  if (type != kHello || payload.size() < 6 || Get32(payload.data()) != kMagic) {
     why = "not a Core of Light guest";
     return false;
   }
@@ -277,7 +277,7 @@ void AcceptLoop(Host& h) {
     auto c = std::make_shared<Connection>(s);
     std::string why;
     if (!Handshake(h, *c, why)) {
-      HubLog("co-op host: turned away " + c->peer() + (why.empty() ? "" : ": " + why));
+      if (!why.empty()) HubLog("co-op host: turned away " + c->peer() + (why.empty() ? "" : ": " + why));
       continue;
     }
     HubLog("co-op host: guest joined from " + c->peer());

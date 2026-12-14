@@ -21,6 +21,8 @@ class CoopScreen {
   void Init(ImFont* regular, ImFont* bold);
   void Open();
   bool is_open() const { return open_; }
+  // Joined to a host: the page is the host's game.
+  static bool streaming();
   void Draw(float width, float height);
   ~CoopScreen();
 

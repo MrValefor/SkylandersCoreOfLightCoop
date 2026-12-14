@@ -193,6 +193,11 @@ bool Encoder::Init(int bitrate) {
   if (FAILED(CoCreateInstance(CLSID_CMSH264EncoderMFT, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&mft_)))) {
     return false;
   }
+  IMFAttributes* attributes = nullptr;
+  if (SUCCEEDED(mft_->GetAttributes(&attributes)) && attributes) {
+    attributes->SetUINT32(MF_LOW_LATENCY, TRUE);
+    attributes->Release();
+  }
   IMFMediaType* out = nullptr;
   IMFMediaType* in = nullptr;
   bool ok = SUCCEEDED(MFCreateMediaType(&out)) && SetVideoType(out, MFVideoFormat_H264) &&
@@ -349,9 +354,17 @@ bool Decoder::Init() {
   if (FAILED(CoCreateInstance(CLSID_CMSH264DecoderMFT, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&mft_)))) {
     return false;
   }
+  // A picture out for each one in. Without it Windows' decoder holds back a whole buffer of
+  // pictures first (seconds at these rates: the first test, 2026-12-14, was 6 s behind).
+  // MF_LOW_LATENCY on the transform's attributes is the switch it reads; the codec property as well.
+  IMFAttributes* attributes = nullptr;
+  if (SUCCEEDED(mft_->GetAttributes(&attributes)) && attributes) {
+    attributes->SetUINT32(MF_LOW_LATENCY, TRUE);
+    attributes->Release();
+  }
   ICodecAPI* codec = nullptr;
   if (SUCCEEDED(mft_->QueryInterface(IID_PPV_ARGS(&codec)))) {
-    SetBool(codec, CODECAPI_AVLowLatencyMode, true);  // a picture out for each one in
+    SetBool(codec, CODECAPI_AVLowLatencyMode, true);
     codec->Release();
   }
   IMFMediaType* in = nullptr;
