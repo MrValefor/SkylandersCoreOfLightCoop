@@ -790,6 +790,9 @@ void RouterLoop(Host& h) {
       if (v6++ < 2) target.endpoints.push_back({a, h.port, true});
     } else if (v4++ < 2) {
       target.endpoints.push_back({a, h.port, false});
+      // The home network's first address over UDP too: the same house through a router that
+      // won't take its own internet address back in (a test on one PC, 2026-12-14).
+      if (v4 == 1) target.endpoints.push_back({a, h.port, true});
     }
   }
   const std::string code = MakeJoinCode(target);

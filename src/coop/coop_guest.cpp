@@ -311,10 +311,11 @@ std::shared_ptr<Connection> Connect(Guest& g, std::string& error) {
         if (!seen.empty()) {
           reply.endpoints.push_back({seen.substr(0, seen.rfind(':')), uint16_t(std::atoi(seen.c_str() + seen.rfind(':') + 1)), true});
         }
+        bool lan = false;
         for (const auto& a : LocalAddresses()) {
-          if (a.find(':') != std::string::npos && reply.endpoints.size() < 4) {
-            reply.endpoints.push_back({a, port->local_port(), true});
-          }
+          const bool v6 = a.find(':') != std::string::npos;
+          if ((v6 || !lan) && reply.endpoints.size() < 4) reply.endpoints.push_back({a, port->local_port(), true});
+          lan = lan || !v6;
         }
         if (!reply.endpoints.empty()) {
           const std::string text = MakeJoinCode(reply, kReplyPrefix);
