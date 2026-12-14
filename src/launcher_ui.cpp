@@ -395,6 +395,7 @@ void LauncherUi::ApplyHubSettings() {
   folder_browser_.Init(regular_, bold_, german_, true);
   figures_screen_.Init(regular_, bold_, german_);
   toy_store_screen_.Init(regular_, bold_, launcher_dir_);
+  coop_screen_.Init(regular_, bold_);
   profiles_screen_.Init(regular_, bold_, german_);
   achievements_screen_.Init(regular_, bold_, german_);
   ds3_screen_.Init(regular_, bold_, german_);
@@ -1805,6 +1806,7 @@ bool LauncherUi::Draw(float width, float height) {
                        : ds3_screen_.is_open()          ? "3ds"
                        : figures_screen_.is_open()      ? "figures"
                        : toy_store_screen_.is_open()    ? "toy_store"
+                       : coop_screen_.is_open()         ? "coop"
                        : hub_screen_.is_open() || settings_.is_open() ? "settings"
                                                                       : "launcher";
   const double now = ImGui::GetTime();
@@ -3423,6 +3425,10 @@ bool LauncherUi::DrawScreens(float width, float height) {
     }
     return true;
   }
+  if (coop_screen_.is_open()) {
+    coop_screen_.Draw(width, height);
+    return true;
+  }
   if (toy_store_screen_.is_open()) {
     toy_store_screen_.set_game_running(!running_key_.empty());
     toy_store_screen_.Draw(width, height);
@@ -3737,6 +3743,10 @@ bool LauncherUi::DrawScreens(float width, float height) {
       era = key == "swapforce" ? "swap_force" : key == "trapteam" ? "trap_team" : key;
     }
     toy_store_screen_.Open(FiguresDir(), era);
+  }
+  // L2 / N: Play together, online co-op (coop_ui.h).
+  if (ImGui::IsKeyPressed(ImGuiKey_GamepadL2, false) || ImGui::IsKeyPressed(ImGuiKey_N, false)) {
+    coop_screen_.Open();
   }
   // LB / Q: the launcher's own settings (hub_settings.h); a click on a pad at the top: their
   // "Controller" page.

@@ -187,6 +187,7 @@ void SetTextureDevice(ID3D11Device* device) {
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
   g_device = device;
 }
+ID3D11Device* TextureDevice() { return g_device; }
 #else
 void SetTextureDevice(void* device) { g_gl_ready = device != nullptr; }
 #endif

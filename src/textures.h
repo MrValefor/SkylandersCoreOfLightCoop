@@ -18,6 +18,8 @@ namespace coreoflight {
 // The device / graphics context readiness the textures are made on (main.cpp), once at start.
 #ifdef _WIN32
 void SetTextureDevice(ID3D11Device* device);
+// That device, for a screen that keeps a texture of its own (the co-op guest's picture).
+ID3D11Device* TextureDevice();
 #else
 void SetTextureDevice(void* device);
 #endif

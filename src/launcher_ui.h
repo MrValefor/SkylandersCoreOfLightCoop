@@ -17,6 +17,7 @@
 #include "file_browser.h"
 #include "figure_import.h"
 #include "figures_ui.h"
+#include "coop_ui.h"
 #include "toy_store_ui.h"
 #include "game_settings.h"
 #include "games.h"
@@ -139,6 +140,7 @@ class LauncherUi {
   SettingsLoader hub_loader_;
   SettingsScreen hub_screen_;
   FiguresScreen figures_screen_;
+  CoopScreen coop_screen_;  // L2 / N: online co-op (coop_ui.h)
   ToyStoreScreen toy_store_screen_;  // T: the co-op Toy Store mod (toy_store_ui.h)
   ProfilesScreen profiles_screen_;
   AchievementsScreen achievements_screen_;

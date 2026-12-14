@@ -37,6 +37,7 @@
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_sdl3.h"
 #endif
+#include "coop/coop.h"
 #include "disc_report.h"
 #include "gpu_tier.h"
 #include "hints.h"
@@ -808,6 +809,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
       game = nullptr;
       game_shown = false;
       g_game_running = false;
+      coreoflight::coop::SetGameProcess(0);
       g_focus_log_until = GetTickCount64() + 30000;
       ui.GameEnded();
       ui.GameExitCode(code);
@@ -879,9 +881,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
       game_shown = false;
       g_game_running = true;
       coreoflight::HubLog("game: started, process " + std::to_string(GetProcessId(game)));
+      coreoflight::coop::SetGameProcess(GetProcessId(game));  // a co-op host sends its window and sound
     }
   }
 
+  coreoflight::coop::StopHost();  // online co-op's threads end before the launcher does
+  coreoflight::coop::StopGuest();
   coreoflight::ReleaseTextures();
   ImGui_ImplDX11_Shutdown();
   ImGui_ImplWin32_Shutdown();
