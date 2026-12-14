@@ -13,7 +13,7 @@ done when it was seen working in a real build, not inferred.
 | Figure library | released: every figure by game, with level, gold, hat and upgrade tree; favourites |
 | Profiles | released: own saves, figures and achievements per profile |
 | The 3DS games | the five 3DS Skylanders recompiled for Windows, early beta ([tsapZ/3dsrecomp](https://github.com/tsapZ/3dsrecomp/releases)) |
-| Online co-op | being built, nothing to try yet |
+| Online co-op | first version in this fork: Play together (L2 / N), host and join with a code, see docs/online-coop.md |
 | Native renderer | a contributor's experimental Vulkan renderer is in review ([rexglue-sdk PR #4](https://github.com/tsapZ/rexglue-sdk/pull/4)) |
 
 ## How far the games are
