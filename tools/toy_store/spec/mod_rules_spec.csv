@@ -1,0 +1,45 @@
+,,,,
+,Skylanders: Core of Light — Progression Mod Rules & Spec,,,
+,"2-Player Co-Op Toy Store, Soul-Link Ownership, Hybrid Economy & ImGui F4 Overlay Specification",,,
+,,,,
+,"1. Core Loop, Soul-Link Ownership & Hybrid Economy",,,
+,System / Mechanic,Rule / Parameter,Technical Implementation,Co-Op & Balance Notes
+,New Save Starter Draft,3-Choice Starter Tier Draft,Presents 3 random Starter Tier figures at campaign start.,Each player picks 1 figure to begin the run.
+,Soul-Link Ownership,Permanent P1 / P2 Binding,Unlocked figures are bound to P1 or P2 in campaign_save.json.,The other player cannot equip a figure Soul-Linked to their partner.
+,Trading Post,Player-to-Player Swap,Optional Trading Post action in the F4 menu.,Allows P1 and P2 to swap owned Soul-Linked figures.
+,Toy Store Wallet (Gold),Banked from .sky / .bin Files,Gold earned in-game is banked into personal Toy Store Wallets.,Tracked separately for P1 and P2 in campaign_save.json.
+,Portal Tokens,1 Token per 3 Levels Gained,Awarded whenever an active Skylander gains 3 levels.,Used alongside Gold for high-tier packs and Elemental Drafts.
+,,,,
+,"2. Shop Packs, Pricing & Drafts",,,
+,Pack / Draft Name,Cost,Eligible Pool,Pull Mechanics
+,Tier 1 Core Pack,"5,000 Gold",Locked Tier 1 Core Skylanders,Pulls 1 random locked Tier 1 Core Skylander.
+,Tier 2 Core / LightCore Pack,"10,000 Gold","Locked Tier 2 Core, LightCore, or Series 2/3 Repose",Pulls 1 random locked Tier 2 figure; triggers Repose Evolution if base owned.
+,Tier 3 Gimmick Pack,"18,000 Gold or 2 Tokens","Locked Giants, Swappers, Trap Masters, or SuperChargers",Pulls 1 random locked gimmick-class Skylander.
+,Tier 4 Powerhouse / Visual Variant,"25,000 Gold or 3 Tokens","Locked Senseis, Top Trap Masters (Knight Light/Mare, Wallop, Wildfire), or In-Game Visual Variants",Pulls 1 random locked powerhouse or prestige visual variant.
+,Tier 5 Eon's Elite Trophy Pack,"40,000 Gold or 5 Tokens",14 Locked Eon's Elite Figures,Pulls 1 random locked Eon's Elite figure (triple base stats).
+,Elemental 3-Choice Draft,"15,000 Gold + 1 Token",All locked figures of chosen Element,"Player picks 1 Element; rolls 3 random locked figures; claim 1, return 2 to pool."
+,,,,
+,3. Game-Aware Level Caps & Sequel Starter Drafts,,,
+,Game / Era,Enforced Level Cap (.sky),Sequel Starter Pack Draft (On Campaign Clear),Compatibility & Special Rules
+,Spyro's Adventure (SSA),Level 10,N/A (Initial 3-Choice Starter Tier Draft),Only SSA-native figures & relics are eligible.
+,Giants,Level 15 (Level 17 for Giants),3 random Giants presented; each player drafts 1,Prevents Giant feat/area soft-locks in Chapter 1.
+,Swap Force,Level 20,3 random Swappers presented; each player drafts 1,Full Swapper figure unlocked; halves can mix-and-match.
+,Trap Team,Level 20,3 random standard Trap Masters + 1 basic Trap; each drafts 1,Ensures Traptanium gate & villain capture access early.
+,SuperChargers,Level 20,3 random SuperChargers + Land Vehicle; each drafts 1,Guarantees Land Vehicle access for Chapter 1 driving.
+,Imaginators,Level 20 (+1 per Tier 4 Sensei),3 random Creation Crystals or Senseis; each drafts 1,Creation Crystal max level scales +1 per unlocked Tier 4 Sensei in combined roster.
+,,,,
+,"4. Visual Variants, Series Repose Evolution & Swap Force Rules",,,
+,Feature,Included / Allowed,Excluded / Restricted,Behavior & Progression Rules
+,Visual Variants vs. Chase Variants,"True In-Game Visual Variants (Legendary, Dark, Nitro, Jade, Granite, Gnarly, Royal, Punch, Enchanted, Quick Draw, Kickoff, Jolly, Springtime, Volcanic, Molten, Polar, Dark Edition SuperChargers)","All Chase Variants (Chrome, Gold, Silver, Crystal Clear, Glow-in-the-Dark, Metallic, Flocked, Sparkle, Stone, Pearl, Frito-Lay, Halloween, Pumpkin, Snowderdash, Employee Edition, E3)",In-Game Visual Variants are rarer prestige pulls with modest stat/perk edges. Chase Variants have no in-game visual change and are completely excluded.
+,Series Repose Evolution,"Series 2, Series 3, Series 4, and LightCore versions of owned base Skylanders",N/A (Automatic on unlock),"Unlocking a Repose/LightCore automatically transfers Level, XP, Gold, and Hats from the owned base .sky file onto the new .sky file."
+,Swap Force Mix-and-Match,Whole Swapper figures in packs; free Top/Bottom mixing in F4 portal menu,Splitting Swapper halves in shop packs,"Shop packs always unlock whole Swap Force figures. Once unlocked, players freely mix-and-match any owned Top and Bottom halves."
+,,,,
+,5. Non-Nuke Relics & Adventure Keys Policy,,,
+,Policy Area,Rule,Included Categories,Strictly Excluded (Banned)
+,Dedicated Shop Section,"Relics, Adventure Keys & Trophies are sold in a separate shop section so they never dilute character pack rolls.","Adventure Keys, Utility Relics, Gold Boosters, Racing Trophies (see 'Relics & Adventures' tab)","Screen-clearing nuke items: Darklight Crypt, Dragon's Peak, Empire of Ice, Volcanic Vault"
+,,,,
+,6. Clean Two-Column ImGui F4 Overlay Layout,,,
+,UI Region,Layout / Position,Displayed Elements,Interaction & Design Standard
+,Top Header Bar,Full Width (Top),"Active Game, Enforced Level Cap, P1 & P2 Gold + Portal Token Balances",Minimal native ImGui styling; zero mobile-gacha clutter.
+,Left Column,Left Pane,"Clean purchase rows: Character Rolls (Tiers 1–5), Elemental 3-Choice Draft, Adventure Keys & Non-Nuke Relics",Each row includes direct [P1] and [P2] buy buttons.
+,Right Column,Right Pane,Active 3-Card Draft Reveal + Compact P1 & P2 Soul-Linked Roster Grids,Displays live draft choices and Soul-Linked ownership at a glance.
