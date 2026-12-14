@@ -120,6 +120,9 @@ struct Campaign {
   std::vector<PendingBonus> bonuses;
   // Not saved: the needs_dump figures with no dump in the stock right now. The shop leaves them out.
   std::set<std::string> out_of_stock;
+  // Not saved: the game being played ("ssa", ...). The shop then offers only figures it can play
+  // (spec: "Only SSA-native figures & relics are eligible"); empty offers everything.
+  std::string era;
 
   Wallet& wallet(Player p) { return wallets[size_t(p)]; }
   const Wallet& wallet(Player p) const { return wallets[size_t(p)]; }
@@ -182,8 +185,13 @@ std::vector<const RosterFigure*> LockedInTier(const Roster& roster, const Campai
 // then P2.
 Result StartStarterDraft(const Roster& roster, Campaign& campaign, const std::string& era, std::mt19937& rng);
 
-// Whether `era`'s game can play a figure: it comes from that game or an earlier one.
-bool PlayableIn(const RosterFigure& figure, const std::string& era);
+// Locked, in stock and playable in campaign.era: what packs, drafts and the relic shop hand out.
+bool Offered(const Roster& roster, const Campaign& campaign, const RosterFigure& figure);
+
+// Whether `era`'s game can play a figure: it comes from that game or an earlier one, or it is a
+// later version of a character an earlier game has (the games go by the character id: Series 2
+// Chop Chop plays as Chop Chop in Spyro's Adventure).
+bool PlayableIn(const Roster& roster, const RosterFigure& figure, const std::string& era);
 
 // The one-time draft when `era` boots after the game before it was cleared: 3 random locked
 // figures of the game's gimmick class (Giants, Swappers, standard Trap Masters, SuperChargers,

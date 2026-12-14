@@ -327,21 +327,35 @@ Price RelicPrice(const RosterFigure& relic) {
 std::vector<const RosterFigure*> LockedInTier(const Roster& roster, const Campaign& campaign, const std::string& tier) {
   std::vector<const RosterFigure*> out;
   for (const RosterFigure& f : roster.figures()) {
-    if (f.tier == tier && campaign.Available(f.key)) out.push_back(&f);
+    if (f.tier == tier && Offered(roster, campaign, f)) out.push_back(&f);
   }
   return out;
 }
 
-bool PlayableIn(const RosterFigure& figure, const std::string& era) {
-  const int game = EraIndex(figure.era), running = EraIndex(era);
-  return game >= 0 && running >= 0 && game <= running;
+bool PlayableIn(const Roster& roster, const RosterFigure& figure, const std::string& era) {
+  const int running = EraIndex(era);
+  if (running < 0) return false;
+  const int game = EraIndex(figure.era);
+  if (game >= 0 && game <= running) return true;
+  if (figure.is_relic() || figure.category == "swapper") return false;
+  for (const RosterFigure& other : roster.figures()) {
+    if (!other.is_relic() && other.character_id == figure.character_id && EraIndex(other.era) >= 0 &&
+        EraIndex(other.era) <= running) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool Offered(const Roster& roster, const Campaign& campaign, const RosterFigure& figure) {
+  return campaign.Available(figure.key) && (campaign.era.empty() || PlayableIn(roster, figure, campaign.era));
 }
 
 Result StartStarterDraft(const Roster& roster, Campaign& campaign, const std::string& era, std::mt19937& rng) {
   if (campaign.started()) return {false, "The campaign has already started."};
   std::vector<const RosterFigure*> pool;
   for (const RosterFigure* f : LockedInTier(roster, campaign, "starter")) {
-    if (PlayableIn(*f, era)) pool.push_back(f);
+    if (PlayableIn(roster, *f, era)) pool.push_back(f);
   }
   pool = Sample(std::move(pool), 3, rng);
   if (pool.size() < 2) return {false, "Too few Starter Tier figures for this game's draft."};
@@ -391,7 +405,7 @@ Result StartElementalDraft(const Roster& roster, Campaign& campaign, Player play
   if (!CanPay(w, kElementalDraftPrice)) return {false, "Needs " + PriceText(kElementalDraftPrice) + "."};
   std::vector<const RosterFigure*> pool;
   for (const RosterFigure& f : roster.figures()) {
-    if (!f.is_relic() && f.element == element && campaign.Available(f.key)) pool.push_back(&f);
+    if (!f.is_relic() && f.element == element && Offered(roster, campaign, f)) pool.push_back(&f);
   }
   if (pool.empty()) return {false, "No locked " + element + " figures left."};
   pool = Sample(std::move(pool), 3, rng);
@@ -443,6 +457,7 @@ Result BuyRelic(const Roster& roster, Campaign& campaign, Player player, const s
   if (!fig || !fig->is_relic()) return {false, "Not in the relic section."};
   if (campaign.IsUnlocked(key)) return {false, fig->name + " is already owned."};
   if (campaign.out_of_stock.count(key)) return {false, fig->name + " needs a dump of the real toy in the stock folder."};
+  if (!Offered(roster, campaign, *fig)) return {false, fig->name + " doesn't work in this game."};
   const Price price = RelicPrice(*fig);
   Wallet& w = campaign.wallet(player);
   if (!CanPay(w, price)) return {false, "Needs " + PriceText(price) + "."};

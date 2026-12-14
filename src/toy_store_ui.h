@@ -62,6 +62,12 @@ class ToyStoreScreen {
   std::optional<toy_store::Campaign> campaign_;
   std::string error_;    // why the roster or the campaign couldn't be read: nothing is written then
   std::string message_;  // the last action's outcome
+  // The campaign file's time when this screen last read or wrote it: changed or removed by
+  // someone else since (a reset), the screen reads it again instead of writing its old copy.
+  std::optional<std::filesystem::file_time_type> file_time_;
+  bool ChangedOnDisk() const;
+  double last_check_ = 0;
+  void Reload();
   std::mt19937 rng_{std::random_device{}()};
   std::map<std::string, std::vector<std::filesystem::path>> stock_;  // "<id>-<variant>" -> dumps
 

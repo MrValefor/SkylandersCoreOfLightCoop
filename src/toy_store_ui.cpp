@@ -119,10 +119,25 @@ void ToyStoreScreen::Open(const fs::path& figures_dir, const std::string& era) {
   trade_[0].clear();
   trade_[1].clear();
   roster_ = Roster::Load(launcher_dir_ / "toy_store" / "roster_tiers.json", &error_);
-  if (roster_) campaign_ = Campaign::Load(CampaignFile(figures_dir_), &error_);
+  if (roster_) Reload();
   if (!roster_ || !campaign_) campaign_.reset();
-  if (campaign_) ScanStock();
   open_ = true;
+}
+
+bool ToyStoreScreen::ChangedOnDisk() const {
+  std::error_code ec;
+  const fs::file_time_type now = fs::last_write_time(CampaignFile(figures_dir_), ec);
+  if (ec) return file_time_.has_value();  // gone since it was read
+  return !file_time_ || *file_time_ != now;
+}
+
+void ToyStoreScreen::Reload() {
+  error_.clear();
+  campaign_ = Campaign::Load(CampaignFile(figures_dir_), &error_);
+  std::error_code ec;
+  const fs::file_time_type t = fs::last_write_time(CampaignFile(figures_dir_), ec);
+  file_time_ = ec ? std::nullopt : std::optional<fs::file_time_type>(t);
+  if (campaign_) ScanStock();
 }
 
 void ToyStoreScreen::Report(const Result& result) {
@@ -132,7 +147,13 @@ void ToyStoreScreen::Report(const Result& result) {
 
 void ToyStoreScreen::Save() {
   std::string error;
-  if (!campaign_->Save(CampaignFile(figures_dir_), &error)) message_ = "Not saved: " + error;
+  if (!campaign_->Save(CampaignFile(figures_dir_), &error)) {
+    message_ = "Not saved: " + error;
+    return;
+  }
+  std::error_code ec;
+  const fs::file_time_type t = fs::last_write_time(CampaignFile(figures_dir_), ec);
+  file_time_ = ec ? std::nullopt : std::optional<fs::file_time_type>(t);
 }
 
 void ToyStoreScreen::MakeFiles() {
@@ -219,6 +240,16 @@ void ToyStoreScreen::Draw(float width, float height) {
     open_ = false;
   }
 
+  // Changed on disk meanwhile (a reset, the other copy of the launcher): read again, never write
+  // over it with what this screen still holds. Checked twice a second.
+  if (roster_ && ImGui::GetTime() - last_check_ > 0.5) {
+    last_check_ = ImGui::GetTime();
+    if (ChangedOnDisk()) {
+      Reload();
+      message_ = "The campaign file changed outside the Toy Store: read again.";
+    }
+  }
+  if (campaign_) campaign_->era = era_;  // the shop offers what the chosen game can play
   if (!roster_ || !campaign_) {
     ImGui::PushFont(bold_, 22 * u);
     ImGui::TextColored(kGoldText, "TOY STORE");
@@ -364,8 +395,11 @@ void ToyStoreScreen::DrawShop(float u) {
       const Price price = RelicPrice(f);
       ImGui::Text("%s", PriceLabel(price).c_str());
       ImGui::TableNextColumn();
+      const bool offered = Offered(*roster_, *campaign_, f);
       if (owner) {
         ImGui::TextColored(kDimText, "%s's", PlayerName(*owner));
+      } else if (!offered) {
+        ImGui::TextColored(kDimText, campaign_->out_of_stock.count(f.key) ? "no dump" : "later game");
       } else if (auto p = BuyButtons(f.key.c_str(), campaign_->wallet(Player::kP1).gold >= price.gold,
                                      campaign_->wallet(Player::kP2).gold >= price.gold)) {
         Report(BuyRelic(*roster_, *campaign_, *p, f.key));

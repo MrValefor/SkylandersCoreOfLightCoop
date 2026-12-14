@@ -77,7 +77,7 @@ static void TestStarterDraft(const Roster& roster) {
   }
   Campaign later;
   CHECK(StartStarterDraft(roster, later, "trap_team", rng).ok);
-  for (const std::string& k : later.draft->choices) CHECK(PlayableIn(*roster.Find(k), "trap_team"));
+  for (const std::string& k : later.draft->choices) CHECK(PlayableIn(roster, *roster.Find(k), "trap_team"));
 }
 
 static void TestPacksAndWallets(const Roster& roster) {
@@ -185,6 +185,28 @@ static void TestTradingAndBanking() {
   CHECK(c.wallet(Player::kP1).gold == 1500);
 }
 
+static void TestEraFilter(const Roster& roster) {
+  // In Spyro's Adventure the shop offers only what it can play: its own figures and relics, and
+  // later versions of its characters (Series 2 Chop Chop), not Giants' or Trap Team's characters.
+  Campaign c;
+  c.era = "ssa";
+  CHECK(PlayableIn(roster, *roster.Find("30-6145"), "ssa"));    // Chop Chop (Series 2)
+  CHECK(!PlayableIn(roster, *roster.Find("114-4614"), "ssa"));  // Eye-Brawl, a Giant
+  CHECK(PlayableIn(roster, *roster.Find("114-4614"), "giants"));
+  std::mt19937 rng(8);
+  c.wallet(Player::kP1).gold = 10000LL * 100;
+  while (BuyPack(roster, c, Player::kP1, Pack::kTier2, Pay::kGold, rng).ok) {
+  }
+  CHECK(!c.owned.empty());
+  for (const auto& [key, owned] : c.owned) CHECK(PlayableIn(roster, *roster.Find(key), "ssa"));
+  CHECK(LockedInTier(roster, c, "2").empty());
+  c.era = "giants";
+  CHECK(!LockedInTier(roster, c, "2").empty());  // Giants' own cores open up with Giants
+  c.era = "ssa";
+  CHECK(!BuyRelic(roster, c, Player::kP1, "3202-8192").ok);  // Platinum Sheep is Swap Force's
+  CHECK(BuyRelic(roster, c, Player::kP1, "302-0").ok);       // Pirate Seas is Spyro's Adventure's
+}
+
 static void TestStock(const Roster& roster) {
   // Imaginators' toys need a real dump: without one in stock the shop doesn't offer them.
   Campaign c;
@@ -273,6 +295,7 @@ int main(int argc, char** argv) {
   TestReposeEvolution(*roster);
   TestSequelDraft(*roster);
   TestTradingAndBanking();
+  TestEraFilter(*roster);
   TestStock(*roster);
   TestLevelCaps(*roster);
   TestSaveLoad(*roster, dir);
