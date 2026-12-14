@@ -177,8 +177,13 @@ struct Result {
 // Figures nobody owns yet in a tier, and in stock (any tier but "relics").
 std::vector<const RosterFigure*> LockedInTier(const Roster& roster, const Campaign& campaign, const std::string& tier);
 
-// Starts the campaign's starter draft: 3 random Starter Tier figures, P1 picks one, then P2.
-Result StartStarterDraft(const Roster& roster, Campaign& campaign, std::mt19937& rng);
+// Starts the campaign's starter draft: 3 random Starter Tier figures that `era`'s game can play
+// (from that game or an earlier one: a game doesn't know later games' characters), P1 picks one,
+// then P2.
+Result StartStarterDraft(const Roster& roster, Campaign& campaign, const std::string& era, std::mt19937& rng);
+
+// Whether `era`'s game can play a figure: it comes from that game or an earlier one.
+bool PlayableIn(const RosterFigure& figure, const std::string& era);
 
 // The one-time draft when `era` boots after the game before it was cleared: 3 random locked
 // figures of the game's gimmick class (Giants, Swappers, standard Trap Masters, SuperChargers,

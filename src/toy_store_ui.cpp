@@ -381,8 +381,9 @@ void ToyStoreScreen::DrawRight(float u) {
   ImGui::PopFont();
 
   if (!campaign_->started()) {
-    ImGui::TextWrapped("A new campaign: 3 Starter Tier figures are dealt, P1 picks one, then P2.");
-    if (ImGui::Button("Deal the starter draft")) Report(StartStarterDraft(*roster_, *campaign_, rng_));
+    ImGui::TextWrapped("A new campaign in %s: 3 Starter Tier figures it can play are dealt, P1 picks one, then P2.",
+                       kEraNames[EraIndexOf(era_)]);
+    if (ImGui::Button("Deal the starter draft")) Report(StartStarterDraft(*roster_, *campaign_, era_, rng_));
   } else if (!campaign_->draft) {
     const int index = EraIndexOf(era_);
     const bool sequel = index > 0 && !campaign_->sequel_drafts_done.count(era_) &&

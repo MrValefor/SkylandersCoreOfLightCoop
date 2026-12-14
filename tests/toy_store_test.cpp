@@ -57,9 +57,9 @@ static void TestRoster(const Roster& roster) {
 static void TestStarterDraft(const Roster& roster) {
   std::mt19937 rng(1);
   Campaign c;
-  CHECK(StartStarterDraft(roster, c, rng).ok);
+  CHECK(StartStarterDraft(roster, c, "ssa", rng).ok);
   CHECK(c.draft && c.draft->choices.size() == 3);
-  CHECK(!StartStarterDraft(roster, c, rng).ok);  // once only
+  CHECK(!StartStarterDraft(roster, c, "ssa", rng).ok);  // once only
   const std::string first = c.draft->choices[0], second = c.draft->choices[1];
   CHECK(!PickDraft(roster, c, Player::kP2, first).ok);  // P1 picks first
   CHECK(PickDraft(roster, c, Player::kP1, first).ok);
@@ -68,6 +68,16 @@ static void TestStarterDraft(const Roster& roster) {
   CHECK(!c.draft);
   CHECK(c.OwnerOf(first) == Player::kP1 && c.OwnerOf(second) == Player::kP2);
   CHECK(roster.Find(first)->tier == "starter");
+  // Spyro's Adventure can't play later games' characters: its starters are its own.
+  for (int seed = 0; seed < 50; ++seed) {
+    std::mt19937 r(seed);
+    Campaign fresh;
+    CHECK(StartStarterDraft(roster, fresh, "ssa", r).ok);
+    for (const std::string& k : fresh.draft->choices) CHECK(roster.Find(k)->era == "ssa");
+  }
+  Campaign later;
+  CHECK(StartStarterDraft(roster, later, "trap_team", rng).ok);
+  for (const std::string& k : later.draft->choices) CHECK(PlayableIn(*roster.Find(k), "trap_team"));
 }
 
 static void TestPacksAndWallets(const Roster& roster) {
@@ -216,7 +226,7 @@ static void TestSaveLoad(const Roster& roster, const std::filesystem::path& dir)
   std::mt19937 rng(6);
   Campaign c;
   c.wallet(Player::kP2) = {1234, 3, 2};
-  StartStarterDraft(roster, c, rng);
+  StartStarterDraft(roster, c, "ssa", rng);
   PickDraft(roster, c, Player::kP1, c.draft->choices[0]);
   CompleteEra(c, "ssa");
   c.evolutions.push_back({"5-0", "5-6145", Player::kP2});

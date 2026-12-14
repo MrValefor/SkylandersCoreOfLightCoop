@@ -332,10 +332,19 @@ std::vector<const RosterFigure*> LockedInTier(const Roster& roster, const Campai
   return out;
 }
 
-Result StartStarterDraft(const Roster& roster, Campaign& campaign, std::mt19937& rng) {
+bool PlayableIn(const RosterFigure& figure, const std::string& era) {
+  const int game = EraIndex(figure.era), running = EraIndex(era);
+  return game >= 0 && running >= 0 && game <= running;
+}
+
+Result StartStarterDraft(const Roster& roster, Campaign& campaign, const std::string& era, std::mt19937& rng) {
   if (campaign.started()) return {false, "The campaign has already started."};
-  std::vector<const RosterFigure*> pool = Sample(LockedInTier(roster, campaign, "starter"), 3, rng);
-  if (pool.size() < 2) return {false, "The Starter Tier has too few figures for a draft."};
+  std::vector<const RosterFigure*> pool;
+  for (const RosterFigure* f : LockedInTier(roster, campaign, "starter")) {
+    if (PlayableIn(*f, era)) pool.push_back(f);
+  }
+  pool = Sample(std::move(pool), 3, rng);
+  if (pool.size() < 2) return {false, "Too few Starter Tier figures for this game's draft."};
   Draft d;
   d.kind = "starter";
   for (const RosterFigure* f : pool) d.choices.push_back(f->key);
