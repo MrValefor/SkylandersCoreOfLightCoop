@@ -126,6 +126,8 @@ set(COREOFLIGHT_SOURCES
   src/zip_extract.cpp
   src/wua_unpack.cpp
   src/wiiu_figures.cpp
+  src/toy_store/json.cpp
+  src/toy_store/toy_store.cpp
   ${IMGUI_DIR}/imgui.cpp
   ${IMGUI_DIR}/imgui_draw.cpp
   ${IMGUI_DIR}/imgui_tables.cpp
@@ -275,6 +277,11 @@ if(BUILD_TESTING)
   add_executable(coreoflight_setup_language_test tests/setup_language_test.cpp)
   target_include_directories(coreoflight_setup_language_test PRIVATE src)
   add_test(NAME setup_language COMMAND coreoflight_setup_language_test)
+  # The Toy Store mod's rules (toy_store.h) on the real roster and a scratch campaign file.
+  add_executable(coreoflight_toy_store_test tests/toy_store_test.cpp src/toy_store/json.cpp src/toy_store/toy_store.cpp)
+  target_include_directories(coreoflight_toy_store_test PRIVATE src)
+  target_compile_features(coreoflight_toy_store_test PRIVATE cxx_std_20)
+  add_test(NAME toy_store COMMAND coreoflight_toy_store_test ${CMAKE_CURRENT_SOURCE_DIR}/assets/toy_store/roster_tiers.json)
   # The Linux game install/update transaction (games.cpp, game_install.h): synthetic packages in a
   # scratch folder, no game or user data.
   if(NOT WIN32)
