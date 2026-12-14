@@ -70,6 +70,8 @@ class LauncherUi {
   void ToggleFullscreen();
   // --fullscreen: fullscreen for this start, the setting left as it is (F11 then saves as usual).
   void StartFullscreen() { fullscreen_forced_ = true; }
+  // Play together's page (coop_ui.h), from the command line.
+  void OpenCoop() { coop_screen_.Open(); }
 
  private:
   void Start(size_t index);

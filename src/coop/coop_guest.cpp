@@ -309,6 +309,13 @@ void NetLoop(Guest& g) {
         }
         const uint64_t now = NowMs();
         if (now - count_start >= 1000) {
+          // In the log: the first second with pictures, then every 30 s (how a test sees it work).
+          static uint64_t last_log = 0;
+          if (pictures > 0 && (last_log == 0 || now - last_log >= 30000)) {
+            last_log = now;
+            HubLog("co-op guest: " + std::to_string(pictures) + " pictures a second, " +
+                   std::to_string(bytes * 8 / (now - count_start)) + " kbit/s");
+          }
           std::lock_guard lock(g.mutex);
           g.status.fps = int(pictures * 1000 / int(now - count_start));
           g.status.kbps = int(bytes * 8 / (now - count_start));

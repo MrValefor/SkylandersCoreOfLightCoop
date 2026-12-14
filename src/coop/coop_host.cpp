@@ -347,6 +347,12 @@ void PadLoop(Host& h) {
       std::lock_guard lock(h.mutex);
       h.status.kbps = int((sent - last_sent) * 8 / (now - last_count));
       h.status.fps = int((frames - frames_before) * 1000 / int(now - last_count));
+      static uint64_t last_log = 0;
+      if (frames > frames_before && (last_log == 0 || now - last_log >= 30000)) {
+        last_log = now;
+        HubLog("co-op host: " + std::to_string(h.status.fps) + " pictures a second, " +
+               std::to_string(h.status.kbps) + " kbit/s");
+      }
       last_sent = sent;
       frames_before = frames;
       last_count = now;
