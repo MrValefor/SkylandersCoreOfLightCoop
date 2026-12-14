@@ -41,12 +41,25 @@ struct Status {
   int fps = 0;               // pictures a second, sent (host) or shown (guest)
   int kbps = 0;              // what goes over the connection, picture and sound
   int ping_ms = -1;
+  // Host: the router (UPnP) and the code to send.
+  std::string router;     // what the router said, plain words ("" while still asking)
+  std::string join_code;  // "" until the router was asked
 };
 
 // A new key: 8 letters and digits that can't be mixed up (no 0/O, 1/I/L).
 std::string MakeKey();
 // This PC's addresses a friend could reach it on (LAN, IPv6, Tailscale / ZeroTier), best first.
 std::vector<std::string> LocalAddresses();
+
+// A join code: "SKY-" and letters holding the key, the port and the addresses a friend may reach the
+// host on (its internet address from the router, IPv6, the home network's). One paste joins.
+struct JoinTarget {
+  std::vector<std::string> addresses;
+  uint16_t port = kDefaultPort;
+  std::string key;
+};
+std::string MakeJoinCode(const JoinTarget& target);
+bool ParseJoinCode(const std::string& code, JoinTarget& out);
 
 // --- Host -----------------------------------------------------------------------------------
 bool StartHost(uint16_t port, const std::string& key, std::string& error);
@@ -58,7 +71,8 @@ Status HostStatus();
 void SetGameProcess(uint32_t pid);
 
 // --- Guest ----------------------------------------------------------------------------------
-// `address` may be a name, an IPv4 or an IPv6 address, with ":port" for another port than `port`.
+// `address` may be a join code (then `key` is ignored), a name, an IPv4 or an IPv6 address, with
+// ":port" for another port than `port`.
 bool StartGuest(const std::string& address, uint16_t port, const std::string& key, std::string& error);
 void StopGuest();
 bool GuestRunning();

@@ -35,7 +35,7 @@ class CoopScreen {
   std::string host_key_;
   std::vector<std::string> addresses_;
   char port_[8] = "47920";
-  char address_[160] = "";
+  char address_[256] = "";  // a join code, or an address typed by hand
   char key_[24] = "";
   std::string error_;
   double overlay_until_ = 0;  // the stream's top line shows until then (and while Tab is held)

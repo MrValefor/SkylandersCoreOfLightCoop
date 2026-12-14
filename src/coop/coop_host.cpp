@@ -7,6 +7,7 @@
 #ifdef _WIN32
 
 #include "coop/coop_media.h"
+#include "coop/upnp.h"
 
 #include <unknwn.h>
 #include <windows.h>
@@ -135,6 +136,9 @@ class PadBlock {
 
 struct Host {
   std::string key;
+  uint16_t port = kDefaultPort;
+  PortMapping mapping;  // the router's open port, closed again on stop
+  std::thread router_thread;
   SOCKET listener = INVALID_SOCKET;
   std::atomic<bool> stop{false};
   std::thread accept_thread, video_thread, audio_thread, pad_thread;
@@ -714,6 +718,32 @@ void AudioLoop(Host& h) {
   CoUninitialize();
 }
 
+// The router asked to open the port (UPnP), then the join code: the router's internet address,
+// this PC's IPv6 ones (no router in the way, only firewalls), the home network's for a friend in the
+// same house.
+void RouterLoop(Host& h) {
+  PortMapping m = OpenPort(h.port);
+  HubLog("co-op host: router: " + m.message + (m.external_ip.empty() ? "" : " (internet address known)"));
+  JoinTarget target;
+  target.key = h.key;
+  target.port = h.port;
+  if (m.ok && !m.external_ip.empty() && !IsPrivateIpv4(m.external_ip)) target.addresses.push_back(m.external_ip);
+  std::vector<std::string> lan;
+  for (const auto& a : LocalAddresses()) {
+    if (a.find(':') != std::string::npos) {
+      target.addresses.push_back(a);
+    } else {
+      lan.push_back(a);
+    }
+  }
+  for (const auto& a : lan) target.addresses.push_back(a);
+  const std::string code = MakeJoinCode(target);
+  std::lock_guard lock(h.mutex);
+  h.mapping = m;
+  h.status.router = m.message;
+  h.status.join_code = code;
+}
+
 }  // namespace
 
 bool StartHost(uint16_t port, const std::string& key, std::string& error) {
@@ -725,6 +755,7 @@ bool StartHost(uint16_t port, const std::string& key, std::string& error) {
   }
   auto h = std::make_unique<Host>();
   h->key = key;
+  h->port = port;
   h->listener = Listen(port, error);
   if (h->listener == INVALID_SOCKET) return false;
   if (!h->block.Open()) {
@@ -740,6 +771,7 @@ bool StartHost(uint16_t port, const std::string& key, std::string& error) {
   h->pad_thread = std::thread([p] { PadLoop(*p); });
   h->video_thread = std::thread([p] { VideoLoop(*p); });
   h->audio_thread = std::thread([p] { AudioLoop(*p); });
+  h->router_thread = std::thread([p] { RouterLoop(*p); });
   g_host = std::move(h);
   HubLog("co-op host: hosting on port " + std::to_string(port));
   return true;
@@ -752,9 +784,10 @@ void StopHost() {
   h.stop = true;
   closesocket(h.listener);  // a blocked accept returns
   if (auto c = Guest(h)) c->Close();
-  for (std::thread* t : {&h.accept_thread, &h.pad_thread, &h.video_thread, &h.audio_thread}) {
+  for (std::thread* t : {&h.accept_thread, &h.pad_thread, &h.video_thread, &h.audio_thread, &h.router_thread}) {
     if (t->joinable()) t->join();
   }
+  ClosePort(h.mapping);
   g_host.reset();
   HubLog("co-op host: stopped");
 }

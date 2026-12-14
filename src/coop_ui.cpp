@@ -166,27 +166,28 @@ void CoopScreen::DrawPage(float u) {
     if (ImGui::Button("Stop hosting")) coop::StopHost();
     ImGui::TextColored(kDimText, "Hosting goes on while you play. Come back here to stop it.");
   }
-  ImGui::Spacing();
-  ImGui::TextUnformatted("Send your friend:");
-  ImGui::PushFont(bold_, 24 * u);
-  ImGui::TextColored(kGoldText, "Key  %s", host_key_.c_str());
-  ImGui::PopFont();
-  if (ImGui::SmallButton("Copy key")) ImGui::SetClipboardText(host_key_.c_str());
-  ImGui::TextUnformatted("and one of this PC's addresses:");
-  if (addresses_.empty()) ImGui::TextColored(kDimText, "(none found)");
-  for (size_t i = 0; i < addresses_.size() && i < 8; ++i) {
-    ImGui::PushID(int(i));
-    if (ImGui::SmallButton("Copy")) ImGui::SetClipboardText(addresses_[i].c_str());
-    ImGui::SameLine();
-    ImGui::TextUnformatted(addresses_[i].c_str());
-    ImGui::PopID();
+  if (hosting) {
+    ImGui::Spacing();
+    if (host.join_code.empty()) {
+      ImGui::TextColored(kDimText, "Asking your router to open the port...");
+    } else {
+      ImGui::TextColored(host.router.rfind("Port ", 0) == 0 ? kGoodText : kBadText, "Router: %s", host.router.c_str());
+      ImGui::TextUnformatted("Send your friend this join code:");
+      ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x);
+      ImGui::PushFont(bold_, 19 * u);
+      ImGui::TextColored(kGoldText, "%s", host.join_code.c_str());
+      ImGui::PopFont();
+      ImGui::PopTextWrapPos();
+      if (ImGui::Button("Copy join code")) ImGui::SetClipboardText(host.join_code.c_str());
+      if (host.router.rfind("Port ", 0) != 0) {
+        ImGui::TextWrapped("Without the router's help the code still works for a friend in the same house, and over "
+                           "IPv6 where both of you have it. Otherwise open TCP port %s to this PC in the router's "
+                           "settings (often called port forwarding), or turn UPnP on there.",
+                           port_);
+      }
+    }
+    ImGui::TextColored(kDimText, "Windows may ask once whether Core of Light may use the network: allow it.");
   }
-  ImGui::Spacing();
-  ImGui::TextWrapped("Over the internet your friend needs a way in: the easiest is Tailscale or ZeroTier on both PCs "
-                     "(use the 100.x address it gives). Otherwise forward TCP port %s on your router to this PC, "
-                     "and give your friend your public address. Windows may ask once whether Core of Light may use "
-                     "the network: allow it.",
-                     port_);
   ImGui::EndChild();
 
   ImGui::SameLine();
@@ -196,11 +197,19 @@ void CoopScreen::DrawPage(float u) {
   ImGui::PushFont(bold_, 21 * u);
   ImGui::TextUnformatted("Join (your friend has the game)");
   ImGui::PopFont();
-  ImGui::TextWrapped("You don't need the game or a disc. Type what your friend's Core of Light shows under Host.");
-  ImGui::SetNextItemWidth(320 * u);
-  ImGui::InputText("Address", address_, sizeof(address_));
-  ImGui::SetNextItemWidth(160 * u);
-  ImGui::InputText("Key", key_, sizeof(key_), ImGuiInputTextFlags_CharsUppercase);
+  ImGui::TextWrapped("You don't need the game or a disc. Paste the join code your friend's Core of Light shows.");
+  ImGui::SetNextItemWidth(-1);
+  ImGui::InputTextWithHint("##code", "SKY-...", address_, sizeof(address_));
+  if (ImGui::SmallButton("Paste")) {
+    if (const char* clip = ImGui::GetClipboardText()) std::snprintf(address_, sizeof(address_), "%s", clip);
+  }
+  // An address and key by hand (a port forwarded to a known address) still works.
+  const bool by_hand = address_[0] != 0 && std::string(address_).find("SKY-") == std::string::npos &&
+                       std::string(address_).find("sky-") == std::string::npos;
+  if (by_hand) {
+    ImGui::SetNextItemWidth(160 * u);
+    ImGui::InputText("Key", key_, sizeof(key_), ImGuiInputTextFlags_CharsUppercase);
+  }
   const coop::Status guest = coop::GuestStatus();
   const bool connecting = coop::GuestRunning() && guest.state == coop::State::kConnecting;
   if (connecting) {

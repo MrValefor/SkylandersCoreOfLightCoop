@@ -3,6 +3,7 @@
 #include "coop/coop_net.h"
 #include "coop/coop.h"
 
+#include <cctype>
 #include <chrono>
 #include <cstring>
 
@@ -223,5 +224,113 @@ std::vector<uint8_t> RandomBytes(size_t n) {
 std::vector<std::string> LocalAddresses() { return {}; }
 
 #endif
+
+}  // namespace coreoflight::coop
+
+// --- Join codes (coop.h) ----------------------------------------------------------------------
+
+#ifndef _WIN32
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#endif
+
+namespace coreoflight::coop {
+
+namespace {
+constexpr char kCodeLetters[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";  // 32: no I, O, 0, 1
+constexpr uint8_t kCodeVersion = 1;
+}  // namespace
+
+std::string MakeJoinCode(const JoinTarget& t) {
+  std::vector<uint8_t> bytes;
+  bytes.push_back(kCodeVersion);
+  for (size_t i = 0; i < 8; ++i) bytes.push_back(uint8_t(i < t.key.size() ? t.key[i] : ' '));
+  Put16(bytes, t.port);
+  std::vector<std::vector<uint8_t>> addresses;
+  for (const auto& a : t.addresses) {
+    in_addr v4;
+    in6_addr v6;
+    if (inet_pton(AF_INET, a.c_str(), &v4) == 1) {
+      addresses.push_back(std::vector<uint8_t>{4});
+      const auto* p = reinterpret_cast<const uint8_t*>(&v4);
+      addresses.back().insert(addresses.back().end(), p, p + 4);
+    } else if (inet_pton(AF_INET6, a.c_str(), &v6) == 1) {
+      addresses.push_back(std::vector<uint8_t>{6});
+      addresses.back().insert(addresses.back().end(), v6.s6_addr, v6.s6_addr + 16);
+    }
+    if (addresses.size() == 5) break;
+  }
+  bytes.push_back(uint8_t(addresses.size()));
+  for (const auto& a : addresses) bytes.insert(bytes.end(), a.begin(), a.end());
+  // A check byte, so a code cut short when pasted says so instead of failing to connect.
+  uint8_t sum = 0x5A;
+  for (uint8_t b : bytes) sum = uint8_t(sum * 31 + b);
+  bytes.push_back(sum);
+  std::string code = "SKY-";
+  uint32_t acc = 0;
+  int bits = 0;
+  for (uint8_t b : bytes) {
+    acc = (acc << 8) | b;
+    bits += 8;
+    while (bits >= 5) {
+      code += kCodeLetters[(acc >> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) code += kCodeLetters[(acc << (5 - bits)) & 31];
+  return code;
+}
+
+bool ParseJoinCode(const std::string& text, JoinTarget& out) {
+  std::string code;
+  for (char ch : text) {
+    if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n') code += char(std::toupper(static_cast<unsigned char>(ch)));
+  }
+  if (code.rfind("SKY-", 0) != 0) return false;
+  std::vector<uint8_t> bytes;
+  uint32_t acc = 0;
+  int bits = 0;
+  for (size_t i = 4; i < code.size(); ++i) {
+    if (code[i] == '-') continue;
+    const char* at = std::strchr(kCodeLetters, code[i]);
+    if (!at || !*at) return false;
+    acc = (acc << 5) | uint32_t(at - kCodeLetters);
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push_back(uint8_t(acc >> (bits - 8)));
+      bits -= 8;
+    }
+  }
+  if (bytes.size() < 13 || bytes[0] != kCodeVersion) return false;
+  // Layout: version, key (8), port (2), address count, addresses (4 or 6, then 4 or 16 bytes),
+  // check byte. Padding bits after the check byte were dropped above.
+  const size_t count = bytes[11];
+  size_t at = 12;
+  for (size_t i = 0; i < count; ++i) {
+    if (at >= bytes.size()) return false;
+    at += 1 + (bytes[at] == 4 ? 4 : bytes[at] == 6 ? 16 : 1000);
+  }
+  if (at >= bytes.size()) return false;
+  uint8_t sum = 0x5A;
+  for (size_t i = 0; i < at; ++i) sum = uint8_t(sum * 31 + bytes[i]);
+  if (sum != bytes[at]) return false;
+  out = JoinTarget{};
+  out.key.assign(bytes.begin() + 1, bytes.begin() + 9);
+  while (!out.key.empty() && out.key.back() == ' ') out.key.pop_back();
+  out.port = Get16(&bytes[9]);
+  at = 12;
+  for (size_t i = 0; i < count; ++i) {
+    char text_addr[INET6_ADDRSTRLEN] = {};
+    if (bytes[at] == 4) {
+      inet_ntop(AF_INET, &bytes[at + 1], text_addr, sizeof(text_addr));
+      at += 5;
+    } else {
+      inet_ntop(AF_INET6, &bytes[at + 1], text_addr, sizeof(text_addr));
+      at += 17;
+    }
+    out.addresses.push_back(text_addr);
+  }
+  return !out.addresses.empty();
+}
 
 }  // namespace coreoflight::coop

@@ -106,43 +106,70 @@ void SplitAddress(const std::string& text, std::string& host, uint16_t& port) {
   host = t;
 }
 
-SOCKET ConnectTo(const std::string& host, uint16_t port, std::string& error) {
-  addrinfo hints{};
-  hints.ai_family = AF_UNSPEC;
-  hints.ai_socktype = SOCK_STREAM;
-  hints.ai_protocol = IPPROTO_TCP;
-  addrinfo* found = nullptr;
-  if (getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &found) != 0 || !found) {
-    error = "Can't find \"" + host + "\". Check the address.";
+// Tries every address at once (a join code holds several: the internet one, IPv6, the home
+// network's); the first that answers within 8 s wins.
+SOCKET ConnectAny(const std::vector<std::string>& hosts, uint16_t port, std::string& error) {
+  std::vector<SOCKET> trying;
+  bool resolved = false;
+  for (const auto& host : hosts) {
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_protocol = IPPROTO_TCP;
+    addrinfo* found = nullptr;
+    if (getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &found) != 0 || !found) continue;
+    resolved = true;
+    for (addrinfo* a = found; a && trying.size() < FD_SETSIZE; a = a->ai_next) {
+      SOCKET s = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+      if (s == INVALID_SOCKET) continue;
+      u_long nonblocking = 1;
+      ioctlsocket(s, FIONBIO, &nonblocking);
+      connect(s, a->ai_addr, int(a->ai_addrlen));
+      trying.push_back(s);
+    }
+    freeaddrinfo(found);
+  }
+  if (!resolved) {
+    error = hosts.size() == 1 ? "Can't find \"" + hosts[0] + "\". Check the address." : "The join code has no address.";
     return INVALID_SOCKET;
   }
-  SOCKET s = INVALID_SOCKET;
-  for (addrinfo* a = found; a && s == INVALID_SOCKET; a = a->ai_next) {
-    s = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
-    if (s == INVALID_SOCKET) continue;
-    // Not blocking for the connect, so it gives up after 8 s, not Windows' 21.
-    u_long nonblocking = 1;
-    ioctlsocket(s, FIONBIO, &nonblocking);
-    connect(s, a->ai_addr, int(a->ai_addrlen));
+  SOCKET winner = INVALID_SOCKET;
+  const uint64_t until = NowMs() + 8000;
+  while (winner == INVALID_SOCKET && !trying.empty() && NowMs() < until) {
     fd_set writable, failed;
     FD_ZERO(&writable);
     FD_ZERO(&failed);
-    FD_SET(s, &writable);
-    FD_SET(s, &failed);
-    timeval wait{8, 0};
-    const int r = select(0, nullptr, &writable, &failed, &wait);
-    nonblocking = 0;
-    ioctlsocket(s, FIONBIO, &nonblocking);
-    if (r <= 0 || FD_ISSET(s, &failed)) {
-      closesocket(s);
-      s = INVALID_SOCKET;
+    for (SOCKET s : trying) {
+      FD_SET(s, &writable);
+      FD_SET(s, &failed);
+    }
+    const uint64_t left = until - NowMs();
+    timeval wait{long(left / 1000), long((left % 1000) * 1000)};
+    if (select(0, nullptr, &writable, &failed, &wait) <= 0) break;
+    for (size_t i = 0; i < trying.size();) {
+      SOCKET s = trying[i];
+      if (FD_ISSET(s, &failed)) {
+        closesocket(s);
+        trying.erase(trying.begin() + i);
+        continue;
+      }
+      if (FD_ISSET(s, &writable) && winner == INVALID_SOCKET) {
+        winner = s;
+        trying.erase(trying.begin() + i);
+        continue;
+      }
+      ++i;
     }
   }
-  freeaddrinfo(found);
-  if (s == INVALID_SOCKET) {
-    error = "The host doesn't answer. Is it hosting, and is its port open (or are you both on Tailscale)?";
+  for (SOCKET s : trying) closesocket(s);
+  if (winner == INVALID_SOCKET) {
+    error = "The host doesn't answer. Is it hosting? If its router couldn't open the port, it has to be opened "
+            "by hand (TCP " + std::to_string(port) + ").";
+    return INVALID_SOCKET;
   }
-  return s;
+  u_long blocking = 0;
+  ioctlsocket(winner, FIONBIO, &blocking);
+  return winner;
 }
 
 bool Handshake(Guest& g, Connection& c, std::string& error) {
@@ -192,10 +219,21 @@ void NetLoop(Guest& g) {
   CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   MFStartup(MF_VERSION, MFSTARTUP_LITE);
   {
-    std::string host, error;
+    std::string error;
+    std::vector<std::string> hosts;
     uint16_t port = g.port;
-    SplitAddress(g.address, host, port);
-    SOCKET s = ConnectTo(host, port, error);
+    JoinTarget code;
+    if (ParseJoinCode(g.address, code)) {
+      hosts = code.addresses;
+      port = code.port;
+      g.key = code.key;
+    } else {
+      std::string host;
+      SplitAddress(g.address, host, port);
+      hosts.push_back(host);
+    }
+    SOCKET s = g.address.rfind("SKY-", 0) == 0 && hosts.empty() ? INVALID_SOCKET : ConnectAny(hosts, port, error);
+    if (g.address.rfind("SKY-", 0) == 0 && hosts.empty()) error = "That join code is cut short or mistyped.";
     std::shared_ptr<Connection> c;
     if (s != INVALID_SOCKET) {
       c = std::make_shared<Connection>(s);
@@ -415,8 +453,14 @@ void AudioLoop(Guest& g) {
 
 bool StartGuest(const std::string& address, uint16_t port, const std::string& key, std::string& error) {
   StopGuest();
-  if (address.empty() || key.empty()) {
-    error = "Type the host's address and key.";
+  JoinTarget code;
+  const bool is_code = ParseJoinCode(address, code);
+  if (!is_code && address.find("SKY-") != std::string::npos) {
+    error = "That join code is cut short or mistyped. Copy it again.";
+    return false;
+  }
+  if (address.empty() || (!is_code && key.empty())) {
+    error = "Paste the join code (or type the host's address and key).";
     return false;
   }
   if (!StartSockets()) {
