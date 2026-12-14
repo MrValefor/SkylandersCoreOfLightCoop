@@ -40,6 +40,8 @@ class CoopScreen {
   char address_[256] = "";  // a join code, or an address typed by hand
   char key_[24] = "";
   std::string error_;
+  char reply_[256] = "";     // host: the guest's reply code
+  std::string reply_note_;
   double overlay_until_ = 0;  // the stream's top line shows until then (and while Tab is held)
 
   uint64_t seen_ = 0;

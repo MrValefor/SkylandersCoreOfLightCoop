@@ -138,6 +138,7 @@ void CoopScreen::DrawPage(float u) {
   const bool hosting = coop::HostRunning();
   const coop::Status host = coop::HostStatus();
   if (!hosting) {
+    reply_note_.clear();
     ImGui::TextWrapped("Start hosting, then start a game as usual. Your friend sees and hears it and plays with "
                        "their own controller as player 2.");
     ImGui::SetNextItemWidth(110 * u);
@@ -183,11 +184,25 @@ void CoopScreen::DrawPage(float u) {
       ImGui::PopFont();
       ImGui::PopTextWrapPos();
       if (ImGui::Button("Copy join code")) ImGui::SetClipboardText(host.join_code.c_str());
-      if (host.router.rfind("Port ", 0) != 0) {
-        ImGui::TextWrapped("Without the router's help the code still works for a friend in the same house, and over "
-                           "IPv6 where both of you have it. Otherwise open TCP port %s to this PC in the router's "
-                           "settings (often called port forwarding), or turn UPnP on there.",
-                           port_);
+      if (host.router.rfind("Port ", 0) != 0 && host.state != coop::State::kConnected) {
+        ImGui::Spacing();
+        ImGui::TextWrapped("If your friend's Core of Light shows a reply code (SKR-...), paste it here:");
+        ImGui::SetNextItemWidth(-90 * u);
+        ImGui::InputTextWithHint("##reply", "SKR-...", reply_, sizeof(reply_));
+        ImGui::SameLine();
+        if (ImGui::Button("Let in")) {
+          std::string error;
+          if (!reply_[0]) {
+            if (const char* clip = ImGui::GetClipboardText()) std::snprintf(reply_, sizeof(reply_), "%s", clip);
+          }
+          if (coop::HostTakeReply(reply_, error)) {
+            error_.clear();
+            reply_note_ = "Opening the way to your friend for half a minute...";
+          } else {
+            error_ = error;
+          }
+        }
+        if (!reply_note_.empty()) ImGui::TextColored(kDimText, "%s", reply_note_.c_str());
       }
     }
     ImGui::TextColored(kDimText, "Windows may ask once whether Core of Light may use the network: allow it.");
@@ -217,7 +232,16 @@ void CoopScreen::DrawPage(float u) {
   const coop::Status guest = coop::GuestStatus();
   const bool connecting = coop::GuestRunning() && guest.state == coop::State::kConnecting;
   if (connecting) {
-    ImGui::TextColored(kDimText, "%s", guest.message.c_str());
+    ImGui::TextWrapped("%s", guest.message.c_str());
+    if (!guest.reply_code.empty()) {
+      ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x);
+      ImGui::PushFont(bold_, 19 * u);
+      ImGui::TextColored(kGoldText, "%s", guest.reply_code.c_str());
+      ImGui::PopFont();
+      ImGui::PopTextWrapPos();
+      if (ImGui::Button("Copy reply code")) ImGui::SetClipboardText(guest.reply_code.c_str());
+      ImGui::SameLine();
+    }
     if (ImGui::Button("Cancel")) coop::StopGuest();
   } else {
     if (ImGui::Button("Join")) {

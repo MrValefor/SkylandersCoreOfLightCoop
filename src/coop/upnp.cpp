@@ -208,9 +208,10 @@ bool FindService(const std::string& location, PortMapping& m) {
 
 }  // namespace
 
-PortMapping OpenPort(uint16_t port) {
+PortMapping OpenPort(uint16_t port, const char* protocol) {
   PortMapping m;
   m.port = port;
+  m.protocol = protocol;
   if (!StartSockets()) {
     m.message = "No network.";
     return m;
@@ -233,7 +234,7 @@ PortMapping OpenPort(uint16_t port) {
   }
   auto add = [&](int lease) {
     const std::string args = "<NewRemoteHost></NewRemoteHost><NewExternalPort>" + std::to_string(port) +
-                             "</NewExternalPort><NewProtocol>TCP</NewProtocol><NewInternalPort>" +
+                             "</NewExternalPort><NewProtocol>" + m.protocol + "</NewProtocol><NewInternalPort>" +
                              std::to_string(port) + "</NewInternalPort><NewInternalClient>" + local_ip +
                              "</NewInternalClient><NewEnabled>1</NewEnabled><NewPortMappingDescription>"
                              "Core of Light co-op</NewPortMappingDescription><NewLeaseDuration>" +
@@ -260,13 +261,13 @@ void ClosePort(const PortMapping& m) {
   int status = 0;
   Soap(m, "DeletePortMapping",
        "<NewRemoteHost></NewRemoteHost><NewExternalPort>" + std::to_string(m.port) +
-           "</NewExternalPort><NewProtocol>TCP</NewProtocol>",
+           "</NewExternalPort><NewProtocol>" + m.protocol + "</NewProtocol>",
        status);
 }
 
 #else  // !_WIN32
 
-PortMapping OpenPort(uint16_t port) {
+PortMapping OpenPort(uint16_t port, const char*) {
   PortMapping m;
   m.port = port;
   m.message = "Windows only for now.";

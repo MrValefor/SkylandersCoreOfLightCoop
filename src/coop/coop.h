@@ -44,6 +44,8 @@ struct Status {
   // Host: the router (UPnP) and the code to send.
   std::string router;     // what the router said, plain words ("" while still asking)
   std::string join_code;  // "" until the router was asked
+  // Guest: the reply code for the host, once joining straight away didn't work.
+  std::string reply_code;
 };
 
 // A new key: 8 letters and digits that can't be mixed up (no 0/O, 1/I/L).
@@ -51,15 +53,23 @@ std::string MakeKey();
 // This PC's addresses a friend could reach it on (LAN, IPv6, Tailscale / ZeroTier), best first.
 std::vector<std::string> LocalAddresses();
 
-// A join code: "SKY-" and letters holding the key, the port and the addresses a friend may reach the
-// host on (its internet address from the router, IPv6, the home network's). One paste joins.
-struct JoinTarget {
-  std::vector<std::string> addresses;
+// A join code: "SKY-" and letters holding the key and the places a friend may reach the host:
+// its internet address (from the router, or from a STUN server where the router can't say), IPv6,
+// the home network's. One paste joins. A reply code ("SKR-") goes the other way where neither
+// router lets the first try in: the guest's places, for the host to send to at the same time.
+struct Endpoint {
+  std::string address;
   uint16_t port = kDefaultPort;
-  std::string key;
+  bool udp = false;
 };
-std::string MakeJoinCode(const JoinTarget& target);
-bool ParseJoinCode(const std::string& code, JoinTarget& out);
+struct JoinTarget {
+  std::vector<Endpoint> endpoints;
+  std::string key;  // empty in a reply code
+};
+constexpr const char* kJoinPrefix = "SKY-";
+constexpr const char* kReplyPrefix = "SKR-";
+std::string MakeJoinCode(const JoinTarget& target, const char* prefix = kJoinPrefix);
+bool ParseJoinCode(const std::string& code, JoinTarget& out, const char* prefix = kJoinPrefix);
 
 // --- Host -----------------------------------------------------------------------------------
 bool StartHost(uint16_t port, const std::string& key, std::string& error);
@@ -69,6 +79,9 @@ Status HostStatus();
 // The running game's process (main.cpp, when one starts; 0 when it ends): its window and its
 // sound are what the host sends.
 void SetGameProcess(uint32_t pid);
+// The guest's reply code: the host sends to the guest's places too, for half a minute, so both
+// routers let the other in. false (and why) if it isn't one.
+bool HostTakeReply(const std::string& code, std::string& error);
 
 // --- Guest ----------------------------------------------------------------------------------
 // `address` may be a join code (then `key` is ignored), a name, an IPv4 or an IPv6 address, with
@@ -82,5 +95,7 @@ Status GuestStatus();
 bool TakeFrame(uint64_t& seen, std::vector<uint8_t>& rgba);
 // Which of the guest's controllers plays (an XInput slot, 0-3; -1 = the first connected one).
 void SetGuestPad(int slot);
+// Tests: join over UDP only (the way through two routers), not TCP.
+void SetGuestUdpOnly(bool on);
 
 }  // namespace coreoflight::coop

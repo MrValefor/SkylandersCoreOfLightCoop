@@ -70,27 +70,49 @@ uint64_t NowMs();
 #ifdef _WIN32
 bool StartSockets();  // WSAStartup once
 
-// One TCP connection. Reading from one thread, sending from any (sends are whole messages).
+// The address in plain text (an IPv4 guest on a dual-stack socket as a.b.c.d).
+std::string AddressText(const sockaddr* a);
+
+// One connection to the other side, TCP (TcpConnection) or UDP (udp_link.h). Reading from one
+// thread, sending from any; messages arrive whole or not at all.
 class Connection {
  public:
-  explicit Connection(SOCKET s);
-  ~Connection();
-  Connection(const Connection&) = delete;
-  Connection& operator=(const Connection&) = delete;
-
-  // The next message, blocking; false when the connection ended or sent something too big.
-  bool Read(uint8_t& type, std::vector<uint8_t>& payload, uint32_t max_size);
-  // The whole message or nothing more ever (false: the connection is gone).
-  bool Send(uint8_t type, const void* data, size_t size);
+  virtual ~Connection() = default;
+  // The next message, blocking; false when the connection ended, timed out or sent something too big.
+  virtual bool Read(uint8_t& type, std::vector<uint8_t>& payload, uint32_t max_size) = 0;
+  // false: the connection is gone. Over UDP a picture or sound may still be lost on the way (the
+  // guest asks for a key frame); the handshake, key frame requests and rumble are resent until
+  // they arrive.
+  virtual bool Send(uint8_t type, const void* data, size_t size) = 0;
   bool Send(uint8_t type, const std::vector<uint8_t>& payload) { return Send(type, payload.data(), payload.size()); }
   // Ends it: a blocked Read returns.
-  void Close();
-  bool closed() const { return closed_; }
-  // A receive timeout for the handshake (0 = none).
-  void SetReadTimeout(int ms);
-  std::string peer() const { return peer_; }
+  virtual void Close() = 0;
+  virtual bool closed() const = 0;
+  // How long Read waits (0 = for ever).
+  virtual void SetReadTimeout(int ms) = 0;
+  virtual std::string peer() const = 0;
   // Bytes sent so far.
-  uint64_t sent() const { return sent_; }
+  virtual uint64_t sent() const = 0;
+  // "TCP" or "UDP", for the log.
+  virtual const char* kind() const = 0;
+};
+
+class TcpConnection final : public Connection {
+ public:
+  explicit TcpConnection(SOCKET s);
+  ~TcpConnection() override;
+  TcpConnection(const TcpConnection&) = delete;
+  TcpConnection& operator=(const TcpConnection&) = delete;
+
+  bool Read(uint8_t& type, std::vector<uint8_t>& payload, uint32_t max_size) override;
+  bool Send(uint8_t type, const void* data, size_t size) override;
+  using Connection::Send;
+  void Close() override;
+  bool closed() const override { return closed_; }
+  void SetReadTimeout(int ms) override;
+  std::string peer() const override { return peer_; }
+  uint64_t sent() const override { return sent_; }
+  const char* kind() const override { return "TCP"; }
 
  private:
   bool ReadAll(void* to, size_t n);

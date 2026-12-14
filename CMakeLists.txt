@@ -134,6 +134,7 @@ set(COREOFLIGHT_SOURCES
   src/coop/coop_host.cpp
   src/coop/coop_guest.cpp
   src/coop/upnp.cpp
+  src/coop/udp_link.cpp
   src/coop_ui.cpp
   ${IMGUI_DIR}/imgui.cpp
   ${IMGUI_DIR}/imgui_draw.cpp

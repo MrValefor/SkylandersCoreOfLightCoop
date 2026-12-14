@@ -7,6 +7,7 @@
 #ifdef _WIN32
 
 #include "coop/coop_media.h"
+#include "coop/udp_link.h"
 #include "coop/upnp.h"
 
 #include <unknwn.h>
@@ -29,6 +30,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
+#include <deque>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -137,8 +140,13 @@ class PadBlock {
 struct Host {
   std::string key;
   uint16_t port = kDefaultPort;
-  PortMapping mapping;  // the router's open port, closed again on stop
-  std::thread router_thread;
+  PortMapping mapping, udp_mapping;  // the router's open ports, closed again on stop
+  std::thread router_thread, serve_thread;
+  std::shared_ptr<UdpPort> udp;  // the same port number over UDP (hole punching)
+  // New connections, TCP or UDP, served one after the other (one guest at a time).
+  std::mutex incoming_mutex;
+  std::condition_variable incoming_cv;
+  std::deque<std::shared_ptr<Connection>> incoming;
   SOCKET listener = INVALID_SOCKET;
   std::atomic<bool> stop{false};
   std::thread accept_thread, video_thread, audio_thread, pad_thread;
@@ -266,7 +274,14 @@ SOCKET Listen(uint16_t port, std::string& error) {
   return s;
 }
 
-void AcceptLoop(Host& h) {
+void Offer(Host& h, std::shared_ptr<Connection> c) {
+  std::lock_guard lock(h.incoming_mutex);
+  if (h.incoming.size() >= 4) return;  // a crowd at the door: the rest try again
+  h.incoming.push_back(std::move(c));
+  h.incoming_cv.notify_one();
+}
+
+void TcpAcceptLoop(Host& h) {
   while (!h.stop) {
     SOCKET s = accept(h.listener, nullptr, nullptr);
     if (s == INVALID_SOCKET) {
@@ -274,13 +289,27 @@ void AcceptLoop(Host& h) {
       Sleep(200);
       continue;
     }
-    auto c = std::make_shared<Connection>(s);
+    Offer(h, std::make_shared<TcpConnection>(s));
+  }
+}
+
+void ServeLoop(Host& h) {
+  while (!h.stop) {
+    std::shared_ptr<Connection> c;
+    {
+      std::unique_lock lock(h.incoming_mutex);
+      h.incoming_cv.wait_for(lock, std::chrono::milliseconds(250), [&] { return !h.incoming.empty() || h.stop.load(); });
+      if (h.incoming.empty()) continue;
+      c = h.incoming.front();
+      h.incoming.pop_front();
+    }
     std::string why;
     if (!Handshake(h, *c, why)) {
-      if (!why.empty()) HubLog("co-op host: turned away " + c->peer() + (why.empty() ? "" : ": " + why));
+      if (!why.empty()) HubLog("co-op host: turned away " + c->peer() + ": " + why);
+      c->Close();
       continue;
     }
-    HubLog("co-op host: guest joined from " + c->peer());
+    HubLog(std::string("co-op host: guest joined from ") + c->peer() + " over " + c->kind());
     {
       std::lock_guard lock(h.mutex);
       h.guest = c;
@@ -724,29 +753,50 @@ void AudioLoop(Host& h) {
   CoUninitialize();
 }
 
-// The router asked to open the port (UPnP), then the join code: the router's internet address,
-// this PC's IPv6 ones (no router in the way, only firewalls), the home network's for a friend in the
-// same house.
+// The router asked to open the port (UPnP), else a STUN server asked for this PC's address as the
+// internet sees it (Fin's choice, 2026-12-14: only as the fallback), then the join code: the
+// internet address, IPv6 (no router in the way, only firewalls: UDP, which they let back in), the
+// home network's for a friend in the same house.
 void RouterLoop(Host& h) {
-  PortMapping m = OpenPort(h.port);
+  PortMapping m = OpenPort(h.port, "TCP");
+  PortMapping mu;
+  if (m.ok) mu = OpenPort(h.port, "UDP");
   HubLog("co-op host: router: " + m.message + (m.external_ip.empty() ? "" : " (internet address known)"));
   JoinTarget target;
   target.key = h.key;
-  target.port = h.port;
-  if (m.ok && !m.external_ip.empty() && !IsPrivateIpv4(m.external_ip)) target.addresses.push_back(m.external_ip);
-  std::vector<std::string> lan;
-  for (const auto& a : LocalAddresses()) {
-    if (a.find(':') != std::string::npos) {
-      target.addresses.push_back(a);
+  const bool public_ok = m.ok && !m.external_ip.empty() && !IsPrivateIpv4(m.external_ip);
+  std::string router = m.message;
+  if (public_ok) {
+    target.endpoints.push_back({m.external_ip, h.port, false});
+    if (mu.ok) target.endpoints.push_back({m.external_ip, h.port, true});
+  } else if (h.udp) {
+    const std::string seen = h.udp->Stun(3000);
+    sockaddr_storage a{};
+    if (!seen.empty() && ParseEndpoint(seen, h.port, a)) {
+      const std::string ip = seen.substr(0, seen.rfind(':'));
+      const uint16_t port = uint16_t(std::atoi(seen.c_str() + seen.rfind(':') + 1));
+      target.endpoints.push_back({ip, port, true});
+      HubLog("co-op host: STUN: this PC's internet address found");
+      router = "No UPnP on the router. Your friend may need to send you a reply code.";
     } else {
-      lan.push_back(a);
+      HubLog("co-op host: STUN: no answer");
+      router = "No UPnP on the router and no answer from the STUN server: only a friend on your network or on IPv6 "
+               "can join.";
     }
   }
-  for (const auto& a : lan) target.addresses.push_back(a);
+  int v6 = 0, v4 = 0;
+  for (const auto& a : LocalAddresses()) {
+    if (a.find(':') != std::string::npos) {
+      if (v6++ < 2) target.endpoints.push_back({a, h.port, true});
+    } else if (v4++ < 2) {
+      target.endpoints.push_back({a, h.port, false});
+    }
+  }
   const std::string code = MakeJoinCode(target);
   std::lock_guard lock(h.mutex);
   h.mapping = m;
-  h.status.router = m.message;
+  h.udp_mapping = mu;
+  h.status.router = public_ok ? m.message : router;
   h.status.join_code = code;
 }
 
@@ -764,6 +814,19 @@ bool StartHost(uint16_t port, const std::string& key, std::string& error) {
   h->port = port;
   h->listener = Listen(port, error);
   if (h->listener == INVALID_SOCKET) return false;
+  // The same port over UDP: a guest whose way in is hole punching comes this way. Its first
+  // message, a Hello from an address without a connection, makes one (one guest at a time).
+  std::string udp_error;
+  h->udp = UdpPort::Open(port, udp_error);
+  if (!h->udp) HubLog("co-op host: no UDP: " + udp_error);
+  if (h->udp) {
+    Host* hp = h.get();
+    std::weak_ptr<UdpPort> weak = h->udp;
+    h->udp->SetStrangerHandler([hp, weak](const sockaddr_storage& from) {
+      if (Guest(*hp)) return;
+      if (auto port = weak.lock()) Offer(*hp, port->Connect(from));
+    });
+  }
   if (!h->block.Open()) {
     closesocket(h->listener);
     error = "The network pad couldn't be set up (is another Core of Light hosting?).";
@@ -773,10 +836,11 @@ bool StartHost(uint16_t port, const std::string& key, std::string& error) {
   h->status.state = State::kWaiting;
   h->status.message = "Waiting for your friend to join.";
   Host* p = h.get();
-  h->accept_thread = std::thread([p] { AcceptLoop(*p); });
+  h->accept_thread = std::thread([p] { TcpAcceptLoop(*p); });
   h->pad_thread = std::thread([p] { PadLoop(*p); });
   h->video_thread = std::thread([p] { VideoLoop(*p); });
   h->audio_thread = std::thread([p] { AudioLoop(*p); });
+  h->serve_thread = std::thread([p] { ServeLoop(*p); });
   h->router_thread = std::thread([p] { RouterLoop(*p); });
   g_host = std::move(h);
   HubLog("co-op host: hosting on port " + std::to_string(port));
@@ -790,10 +854,18 @@ void StopHost() {
   h.stop = true;
   closesocket(h.listener);  // a blocked accept returns
   if (auto c = Guest(h)) c->Close();
-  for (std::thread* t : {&h.accept_thread, &h.pad_thread, &h.video_thread, &h.audio_thread, &h.router_thread}) {
+  {
+    std::lock_guard lock2(h.incoming_mutex);
+    for (auto& c : h.incoming) c->Close();
+    h.incoming.clear();
+  }
+  for (std::thread* t : {&h.accept_thread, &h.serve_thread, &h.pad_thread, &h.video_thread, &h.audio_thread,
+                         &h.router_thread}) {
     if (t->joinable()) t->join();
   }
+  if (h.udp) h.udp->Close();
   ClosePort(h.mapping);
+  ClosePort(h.udp_mapping);
   g_host.reset();
   HubLog("co-op host: stopped");
 }
@@ -815,6 +887,33 @@ Status HostStatus() {
 
 void SetGameProcess(uint32_t pid) { g_game_pid = pid; }
 
+bool HostTakeReply(const std::string& code, std::string& error) {
+  JoinTarget reply;
+  if (!ParseJoinCode(code, reply, kReplyPrefix)) {
+    error = code.find(kJoinPrefix) != std::string::npos ? "That is your own join code: paste your friend's reply code (SKR-...)."
+                                                          : "That reply code is cut short or mistyped. Copy it again.";
+    return false;
+  }
+  std::lock_guard lock(g_host_mutex);
+  if (!g_host || !g_host->udp) {
+    error = "Not hosting.";
+    return false;
+  }
+  std::vector<sockaddr_storage> to;
+  for (const auto& e : reply.endpoints) {
+    sockaddr_storage a{};
+    const std::string text = e.address.find(':') != std::string::npos ? "[" + e.address + "]" : e.address;
+    if (e.udp && ParseEndpoint(text + ":" + std::to_string(e.port), e.port, a)) to.push_back(a);
+  }
+  if (to.empty()) {
+    error = "That reply code has no address in it.";
+    return false;
+  }
+  g_host->udp->Punch(to, 30000);
+  HubLog("co-op host: reply code taken, opening the way to the guest");
+  return true;
+}
+
 }  // namespace coreoflight::coop
 
 #else  // !_WIN32
@@ -828,6 +927,10 @@ void StopHost() {}
 bool HostRunning() { return false; }
 Status HostStatus() { return {}; }
 void SetGameProcess(uint32_t) {}
+bool HostTakeReply(const std::string&, std::string& error) {
+  error = "Online co-op runs on Windows only for now.";
+  return false;
+}
 }  // namespace coreoflight::coop
 
 #endif

@@ -76,7 +76,6 @@ bool StartSockets() {
   return ok;
 }
 
-namespace {
 std::string AddressText(const sockaddr* a) {
   char text[INET6_ADDRSTRLEN] = {};
   if (a->sa_family == AF_INET) {
@@ -97,9 +96,8 @@ std::string AddressText(const sockaddr* a) {
   }
   return "?";
 }
-}  // namespace
 
-Connection::Connection(SOCKET s) : s_(s) {
+TcpConnection::TcpConnection(SOCKET s) : s_(s) {
   BOOL on = TRUE;
   setsockopt(s_, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&on), sizeof(on));
   int buffer = 1 << 20;
@@ -115,21 +113,21 @@ Connection::Connection(SOCKET s) : s_(s) {
   }
 }
 
-Connection::~Connection() {
+TcpConnection::~TcpConnection() {
   Close();
   closesocket(s_);
 }
 
-void Connection::Close() {
+void TcpConnection::Close() {
   if (!closed_.exchange(true)) shutdown(s_, SD_BOTH);
 }
 
-void Connection::SetReadTimeout(int ms) {
+void TcpConnection::SetReadTimeout(int ms) {
   DWORD t = DWORD(ms);
   setsockopt(s_, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&t), sizeof(t));
 }
 
-bool Connection::ReadAll(void* to, size_t n) {
+bool TcpConnection::ReadAll(void* to, size_t n) {
   char* p = static_cast<char*>(to);
   while (n > 0) {
     const int got = recv(s_, p, int(n > (1 << 20) ? (1 << 20) : n), 0);
@@ -140,7 +138,7 @@ bool Connection::ReadAll(void* to, size_t n) {
   return true;
 }
 
-bool Connection::Read(uint8_t& type, std::vector<uint8_t>& payload, uint32_t max_size) {
+bool TcpConnection::Read(uint8_t& type, std::vector<uint8_t>& payload, uint32_t max_size) {
   if (closed_) return false;
   uint8_t head[5];
   if (!ReadAll(head, sizeof(head))) return false;
@@ -151,7 +149,7 @@ bool Connection::Read(uint8_t& type, std::vector<uint8_t>& payload, uint32_t max
   return payload.empty() || ReadAll(payload.data(), payload.size());
 }
 
-bool Connection::Send(uint8_t type, const void* data, size_t size) {
+bool TcpConnection::Send(uint8_t type, const void* data, size_t size) {
   if (closed_ || size + 1 > kMaxMessage) return false;
   uint8_t head[5];
   const uint32_t length = uint32_t(size + 1);
@@ -177,11 +175,13 @@ bool Connection::Send(uint8_t type, const void* data, size_t size) {
 }
 
 std::vector<std::string> LocalAddresses() {
-  std::vector<std::string> best, rest;
+  // The adapters with a gateway (the real network) first; virtual ones (WSL, Hyper-V, VPNs
+  // without a route out) after, and IPv6 after IPv4 within each.
+  std::vector<std::string> best, rest, virtual_v4, virtual_v6;
   ULONG size = 16 << 10;
   std::vector<uint8_t> buffer(size);
   auto* list = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data());
-  const ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+  const ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER | GAA_FLAG_INCLUDE_GATEWAYS;
   ULONG r = GetAdaptersAddresses(AF_UNSPEC, flags, nullptr, list, &size);
   if (r == ERROR_BUFFER_OVERFLOW) {
     buffer.resize(size);
@@ -199,11 +199,16 @@ std::vector<std::string> LocalAddresses() {
         if (IN6_IS_ADDR_LINKLOCAL(&a6->sin6_addr) || u->SuffixOrigin == IpSuffixOriginRandom) continue;
       }
       const std::string text = AddressText(sa);
-      // Tailscale's 100.64.0.0/10 and the private LAN ranges first, IPv6 after.
-      (sa->sa_family == AF_INET ? best : rest).push_back(text);
+      if (a->FirstGatewayAddress) {
+        (sa->sa_family == AF_INET ? best : rest).push_back(text);
+      } else {
+        (sa->sa_family == AF_INET ? virtual_v4 : virtual_v6).push_back(text);
+      }
     }
   }
   best.insert(best.end(), rest.begin(), rest.end());
+  best.insert(best.end(), virtual_v4.begin(), virtual_v4.end());
+  best.insert(best.end(), virtual_v6.begin(), virtual_v6.end());
   return best;
 }
 
@@ -238,35 +243,43 @@ namespace coreoflight::coop {
 
 namespace {
 constexpr char kCodeLetters[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";  // 32: no I, O, 0, 1
-constexpr uint8_t kCodeVersion = 1;
+constexpr uint8_t kCodeVersion = 2;
+constexpr size_t kMaxEndpoints = 8;
 }  // namespace
 
-std::string MakeJoinCode(const JoinTarget& t) {
+// Layout: version, key (8 letters, spaces in a reply code), endpoint count, per endpoint a flags
+// byte (4 or 6 = the address's kind, +0x10 for UDP), the address (4 or 16 bytes) and its port
+// (2), then a check byte. As letters, 5 bits each, after the prefix.
+std::string MakeJoinCode(const JoinTarget& t, const char* prefix) {
   std::vector<uint8_t> bytes;
   bytes.push_back(kCodeVersion);
   for (size_t i = 0; i < 8; ++i) bytes.push_back(uint8_t(i < t.key.size() ? t.key[i] : ' '));
-  Put16(bytes, t.port);
-  std::vector<std::vector<uint8_t>> addresses;
-  for (const auto& a : t.addresses) {
+  std::vector<uint8_t> entries;
+  size_t count = 0;
+  for (const auto& e : t.endpoints) {
     in_addr v4;
     in6_addr v6;
-    if (inet_pton(AF_INET, a.c_str(), &v4) == 1) {
-      addresses.push_back(std::vector<uint8_t>{4});
+    const uint8_t udp = e.udp ? 0x10 : 0;
+    if (inet_pton(AF_INET, e.address.c_str(), &v4) == 1) {
+      entries.push_back(uint8_t(4 | udp));
       const auto* p = reinterpret_cast<const uint8_t*>(&v4);
-      addresses.back().insert(addresses.back().end(), p, p + 4);
-    } else if (inet_pton(AF_INET6, a.c_str(), &v6) == 1) {
-      addresses.push_back(std::vector<uint8_t>{6});
-      addresses.back().insert(addresses.back().end(), v6.s6_addr, v6.s6_addr + 16);
+      entries.insert(entries.end(), p, p + 4);
+    } else if (inet_pton(AF_INET6, e.address.c_str(), &v6) == 1) {
+      entries.push_back(uint8_t(6 | udp));
+      entries.insert(entries.end(), v6.s6_addr, v6.s6_addr + 16);
+    } else {
+      continue;
     }
-    if (addresses.size() == 5) break;
+    Put16(entries, e.port);
+    if (++count == kMaxEndpoints) break;
   }
-  bytes.push_back(uint8_t(addresses.size()));
-  for (const auto& a : addresses) bytes.insert(bytes.end(), a.begin(), a.end());
+  bytes.push_back(uint8_t(count));
+  bytes.insert(bytes.end(), entries.begin(), entries.end());
   // A check byte, so a code cut short when pasted says so instead of failing to connect.
   uint8_t sum = 0x5A;
   for (uint8_t b : bytes) sum = uint8_t(sum * 31 + b);
   bytes.push_back(sum);
-  std::string code = "SKY-";
+  std::string code = prefix;
   uint32_t acc = 0;
   int bits = 0;
   for (uint8_t b : bytes) {
@@ -281,19 +294,20 @@ std::string MakeJoinCode(const JoinTarget& t) {
   return code;
 }
 
-bool ParseJoinCode(const std::string& text, JoinTarget& out) {
+bool ParseJoinCode(const std::string& text, JoinTarget& out, const char* prefix) {
   std::string code;
   for (char ch : text) {
     if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n') code += char(std::toupper(static_cast<unsigned char>(ch)));
   }
-  if (code.rfind("SKY-", 0) != 0) return false;
+  const size_t start = code.find(prefix);  // pasted with words around it: from the prefix on
+  if (start == std::string::npos) return false;
   std::vector<uint8_t> bytes;
   uint32_t acc = 0;
   int bits = 0;
-  for (size_t i = 4; i < code.size(); ++i) {
+  for (size_t i = start + std::strlen(prefix); i < code.size(); ++i) {
     if (code[i] == '-') continue;
     const char* at = std::strchr(kCodeLetters, code[i]);
-    if (!at || !*at) return false;
+    if (!at || !*at) break;  // the code ends here (a full stop after it, say)
     acc = (acc << 5) | uint32_t(at - kCodeLetters);
     bits += 5;
     if (bits >= 8) {
@@ -301,14 +315,14 @@ bool ParseJoinCode(const std::string& text, JoinTarget& out) {
       bits -= 8;
     }
   }
-  if (bytes.size() < 13 || bytes[0] != kCodeVersion) return false;
-  // Layout: version, key (8), port (2), address count, addresses (4 or 6, then 4 or 16 bytes),
-  // check byte. Padding bits after the check byte were dropped above.
-  const size_t count = bytes[11];
-  size_t at = 12;
+  if (bytes.size() < 11 || bytes[0] != kCodeVersion) return false;
+  const size_t count = bytes[9];
+  size_t at = 10;
   for (size_t i = 0; i < count; ++i) {
     if (at >= bytes.size()) return false;
-    at += 1 + (bytes[at] == 4 ? 4 : bytes[at] == 6 ? 16 : 1000);
+    const uint8_t kind = bytes[at] & 0x0F;
+    if (kind != 4 && kind != 6) return false;
+    at += 1 + (kind == 4 ? 4 : 16) + 2;
   }
   if (at >= bytes.size()) return false;
   uint8_t sum = 0x5A;
@@ -317,20 +331,21 @@ bool ParseJoinCode(const std::string& text, JoinTarget& out) {
   out = JoinTarget{};
   out.key.assign(bytes.begin() + 1, bytes.begin() + 9);
   while (!out.key.empty() && out.key.back() == ' ') out.key.pop_back();
-  out.port = Get16(&bytes[9]);
-  at = 12;
+  at = 10;
   for (size_t i = 0; i < count; ++i) {
+    Endpoint e;
+    const uint8_t flags = bytes[at];
+    e.udp = (flags & 0x10) != 0;
     char text_addr[INET6_ADDRSTRLEN] = {};
-    if (bytes[at] == 4) {
-      inet_ntop(AF_INET, &bytes[at + 1], text_addr, sizeof(text_addr));
-      at += 5;
-    } else {
-      inet_ntop(AF_INET6, &bytes[at + 1], text_addr, sizeof(text_addr));
-      at += 17;
-    }
-    out.addresses.push_back(text_addr);
+    const int family = (flags & 0x0F) == 4 ? AF_INET : AF_INET6;
+    inet_ntop(family, &bytes[at + 1], text_addr, sizeof(text_addr));
+    at += 1 + (family == AF_INET ? 4 : 16);
+    e.address = text_addr;
+    e.port = Get16(&bytes[at]);
+    at += 2;
+    out.endpoints.push_back(e);
   }
-  return !out.addresses.empty();
+  return !out.endpoints.empty();
 }
 
 }  // namespace coreoflight::coop

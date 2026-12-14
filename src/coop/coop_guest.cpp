@@ -7,6 +7,7 @@
 #ifdef _WIN32
 
 #include "coop/coop_media.h"
+#include "coop/udp_link.h"
 
 #include <windows.h>
 #include <audioclient.h>
@@ -18,6 +19,7 @@
 #include <atomic>
 #include <cctype>
 #include <cstdlib>
+#include <condition_variable>
 #include <cstring>
 #include <deque>
 #include <memory>
@@ -59,6 +61,8 @@ struct Guest {
 
   std::mutex mutex;  // guards conn, status, picture, sound
   std::shared_ptr<Connection> conn;
+  std::shared_ptr<UdpPort> udp;  // the guest's UDP socket while a UDP connection is tried or used
+  std::vector<std::shared_ptr<Connection>> attempts;  // closed by StopGuest while joining
   Status status;
   std::vector<uint8_t> picture;
   uint64_t picture_number = 0;
@@ -70,6 +74,7 @@ struct Guest {
 std::mutex g_guest_mutex;
 std::unique_ptr<Guest> g_guest;
 std::atomic<int> g_pad_choice{-1};
+std::atomic<bool> g_udp_only{false};
 
 void SetStatus(Guest& g, State state, const std::string& message) {
   std::lock_guard lock(g.mutex);
@@ -106,12 +111,13 @@ void SplitAddress(const std::string& text, std::string& host, uint16_t& port) {
   host = t;
 }
 
-// Tries every address at once (a join code holds several: the internet one, IPv6, the home
+// Tries every TCP address at once (a join code holds several: the internet one, the home
 // network's); the first that answers within 8 s wins.
-SOCKET ConnectAny(const std::vector<std::string>& hosts, uint16_t port, std::string& error) {
+SOCKET ConnectAny(const std::vector<std::pair<std::string, uint16_t>>& hosts, const std::atomic<bool>& stop,
+                  std::string& error) {
   std::vector<SOCKET> trying;
   bool resolved = false;
-  for (const auto& host : hosts) {
+  for (const auto& [host, port] : hosts) {
     addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
@@ -130,12 +136,12 @@ SOCKET ConnectAny(const std::vector<std::string>& hosts, uint16_t port, std::str
     freeaddrinfo(found);
   }
   if (!resolved) {
-    error = hosts.size() == 1 ? "Can't find \"" + hosts[0] + "\". Check the address." : "The join code has no address.";
+    error = hosts.size() == 1 ? "Can't find \"" + hosts[0].first + "\". Check the address." : "";
     return INVALID_SOCKET;
   }
   SOCKET winner = INVALID_SOCKET;
   const uint64_t until = NowMs() + 8000;
-  while (winner == INVALID_SOCKET && !trying.empty() && NowMs() < until) {
+  while (winner == INVALID_SOCKET && !trying.empty() && NowMs() < until && !stop) {
     fd_set writable, failed;
     FD_ZERO(&writable);
     FD_ZERO(&failed);
@@ -143,9 +149,8 @@ SOCKET ConnectAny(const std::vector<std::string>& hosts, uint16_t port, std::str
       FD_SET(s, &writable);
       FD_SET(s, &failed);
     }
-    const uint64_t left = until - NowMs();
-    timeval wait{long(left / 1000), long((left % 1000) * 1000)};
-    if (select(0, nullptr, &writable, &failed, &wait) <= 0) break;
+    timeval wait{0, 250000};
+    if (select(0, nullptr, &writable, &failed, &wait) <= 0) continue;
     for (size_t i = 0; i < trying.size();) {
       SOCKET s = trying[i];
       if (FD_ISSET(s, &failed)) {
@@ -162,18 +167,15 @@ SOCKET ConnectAny(const std::vector<std::string>& hosts, uint16_t port, std::str
     }
   }
   for (SOCKET s : trying) closesocket(s);
-  if (winner == INVALID_SOCKET) {
-    error = "The host doesn't answer. Is it hosting? If its router couldn't open the port, it has to be opened "
-            "by hand (TCP " + std::to_string(port) + ").";
-    return INVALID_SOCKET;
-  }
+  if (winner == INVALID_SOCKET) return INVALID_SOCKET;
   u_long blocking = 0;
   ioctlsocket(winner, FIONBIO, &blocking);
   return winner;
 }
 
-bool Handshake(Guest& g, Connection& c, std::string& error) {
-  c.SetReadTimeout(10000);
+// `wait_ms`: how long the host may take to answer at all (over UDP: until it has the reply code).
+bool Handshake(Guest& g, Connection& c, std::string& error, int wait_ms = 10000) {
+  c.SetReadTimeout(wait_ms);
   std::vector<uint8_t> hello;
   Put32(hello, kMagic);
   Put16(hello, kProtocolVersion);
@@ -187,6 +189,7 @@ bool Handshake(Guest& g, Connection& c, std::string& error) {
     error = "The host didn't answer (someone else may be playing with them).";
     return false;
   }
+  c.SetReadTimeout(10000);
   if (type == kDenied) {
     error = "The host said: " + std::string(payload.begin(), payload.end()) + ".";
     return false;
@@ -215,35 +218,155 @@ bool Handshake(Guest& g, Connection& c, std::string& error) {
   return true;
 }
 
+// Every way to the host at once: TCP to its addresses, UDP to its UDP places (hole punching).
+// Where nothing answers within a few seconds, the reply code for the host shows; the UDP tries
+// keep going for two minutes, until the host has pasted it. The first to finish the handshake wins.
+std::shared_ptr<Connection> Connect(Guest& g, std::string& error) {
+  std::vector<std::pair<std::string, uint16_t>> tcp;
+  std::vector<sockaddr_storage> udp;
+  JoinTarget code;
+  if (ParseJoinCode(g.address, code)) {
+    g.key = code.key;
+    for (const auto& e : code.endpoints) {
+      if (!e.udp) {
+        if (!g_udp_only) tcp.emplace_back(e.address, e.port);
+        continue;
+      }
+      sockaddr_storage a{};
+      const std::string text = e.address.find(':') != std::string::npos ? "[" + e.address + "]" : e.address;
+      if (ParseEndpoint(text + ":" + std::to_string(e.port), e.port, a)) udp.push_back(a);
+    }
+  } else {
+    std::string host;
+    uint16_t port = g.port;
+    SplitAddress(g.address, host, port);
+    tcp.emplace_back(host, port);
+  }
+
+  std::mutex m;
+  std::condition_variable cv;
+  std::shared_ptr<Connection> winner;
+  std::string last_error;
+  int running = 0;
+  std::vector<std::thread> threads;
+  auto finish = [&](std::shared_ptr<Connection> c, const std::string& why) {
+    std::lock_guard lock(m);
+    --running;
+    if (c && !winner) {
+      winner = c;
+    } else if (c) {
+      c->Close();
+    } else if (!why.empty()) {
+      last_error = why;
+    }
+    cv.notify_all();
+  };
+  auto track = [&](const std::shared_ptr<Connection>& c) {
+    std::lock_guard lock(g.mutex);
+    g.attempts.push_back(c);
+  };
+
+  if (!tcp.empty()) {
+    ++running;
+    threads.emplace_back([&] {
+      std::string why;
+      SOCKET s = ConnectAny(tcp, g.stop, why);
+      if (s == INVALID_SOCKET) return finish(nullptr, why);
+      auto c = std::make_shared<TcpConnection>(s);
+      track(c);
+      const bool ok = Handshake(g, *c, why);
+      finish(ok ? c : nullptr, ok ? "" : why);
+    });
+  }
+  std::shared_ptr<UdpPort> port;
+  if (!udp.empty()) {
+    std::string why;
+    port = UdpPort::Open(0, why);
+    if (port) {
+      for (const auto& to : udp) {
+        auto link = port->Connect(to);
+        track(link);
+        ++running;
+        threads.emplace_back([&, link] {
+          std::string why2;
+          const bool ok = Handshake(g, *link, why2, 120000);
+          finish(ok ? link : nullptr, ok ? "" : why2);
+        });
+      }
+    }
+  }
+
+  bool reply_shown = false;
+  const uint64_t started = NowMs();
+  {
+    std::unique_lock lock(m);
+    while (!winner && running > 0 && !g.stop) {
+      cv.wait_for(lock, std::chrono::milliseconds(250));
+      // A few seconds without an answer: the host's router wants to hear from this side first.
+      if (!winner && port && !reply_shown && NowMs() - started > 3000) {
+        reply_shown = true;
+        lock.unlock();
+        JoinTarget reply;
+        const std::string seen = port->Stun(3000);
+        if (!seen.empty()) {
+          reply.endpoints.push_back({seen.substr(0, seen.rfind(':')), uint16_t(std::atoi(seen.c_str() + seen.rfind(':') + 1)), true});
+        }
+        for (const auto& a : LocalAddresses()) {
+          if (a.find(':') != std::string::npos && reply.endpoints.size() < 4) {
+            reply.endpoints.push_back({a, port->local_port(), true});
+          }
+        }
+        if (!reply.endpoints.empty()) {
+          const std::string text = MakeJoinCode(reply, kReplyPrefix);
+          HubLog("co-op guest: no direct way in; showing the reply code");
+          std::lock_guard lock2(g.mutex);
+          g.status.reply_code = text;
+          g.status.message = "Your friend's router wants a word first. Send them this reply code; they paste it under "
+                             "Host, and you join by yourself.";
+        }
+        lock.lock();
+      }
+    }
+  }
+  // The losers end (their reads return), the threads with them.
+  {
+    std::lock_guard lock(g.mutex);
+    for (auto& c : g.attempts) {
+      if (c != winner) c->Close();
+    }
+    g.attempts.clear();
+  }
+  for (auto& t : threads) t.join();
+  if (winner) {
+    std::lock_guard lock(g.mutex);
+    g.udp = std::string(winner->kind()) == "UDP" ? port : nullptr;
+    g.status.reply_code.clear();
+  } else if (port) {
+    port->Close();
+  }
+  if (!winner) {
+    error = !last_error.empty() ? last_error
+            : reply_shown       ? "Your friend didn't let you in within two minutes (no reply code pasted, or both routers "
+                                  "are too strict). Try again, or open the port on the host's router."
+                                : "The host doesn't answer. Is it hosting?";
+  }
+  return winner;
+}
+
 void NetLoop(Guest& g) {
   CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   MFStartup(MF_VERSION, MFSTARTUP_LITE);
   {
     std::string error;
-    std::vector<std::string> hosts;
-    uint16_t port = g.port;
-    JoinTarget code;
-    if (ParseJoinCode(g.address, code)) {
-      hosts = code.addresses;
-      port = code.port;
-      g.key = code.key;
-    } else {
-      std::string host;
-      SplitAddress(g.address, host, port);
-      hosts.push_back(host);
-    }
-    SOCKET s = g.address.rfind("SKY-", 0) == 0 && hosts.empty() ? INVALID_SOCKET : ConnectAny(hosts, port, error);
-    if (g.address.rfind("SKY-", 0) == 0 && hosts.empty()) error = "That join code is cut short or mistyped.";
-    std::shared_ptr<Connection> c;
-    if (s != INVALID_SOCKET) {
-      c = std::make_shared<Connection>(s);
-      if (!Handshake(g, *c, error)) c.reset();
-    }
-    if (!c) {
+    std::shared_ptr<Connection> c = Connect(g, error);
+    if (g.stop) {
+      if (c) c->Close();
+      c.reset();
+    } else if (!c) {
       HubLog("co-op guest: couldn't join: " + error);
       SetStatus(g, State::kFailed, error);
     } else {
-      HubLog("co-op guest: joined " + c->peer());
+      HubLog(std::string("co-op guest: joined ") + c->peer() + " over " + c->kind());
       {
         std::lock_guard lock(g.mutex);
         g.conn = c;
@@ -260,6 +383,7 @@ void NetLoop(Guest& g) {
                   "Windows' H.264 decoder is missing: no picture. On a Windows N edition, install the Media Feature Pack.");
       }
       bool waiting_for_key = true;
+      uint64_t asked_key = 0;  // when a key frame was last asked for (a request lost on the way is made again)
       uint32_t expected = 0;
       uint64_t count_start = NowMs(), bytes = 0;
       int pictures = 0;
@@ -270,12 +394,20 @@ void NetLoop(Guest& g) {
         if (type == kVideo && payload.size() > 5 && decoder_ok) {
           const uint32_t number = Get32(&payload[0]);
           const bool key = payload[4] != 0;
+          // A picture missing in between (lost over UDP): nothing decodes right until the next key frame.
           if (number != expected && !waiting_for_key) {
             waiting_for_key = true;
+            asked_key = NowMs();
             c->Send(kKeyFrame, nullptr, 0);
           }
           expected = number + 1;
-          if (waiting_for_key && !key) continue;
+          if (waiting_for_key && !key) {
+            if (NowMs() - asked_key > 1000) {
+              asked_key = NowMs();
+              c->Send(kKeyFrame, nullptr, 0);
+            }
+            continue;
+          }
           waiting_for_key = false;
           const bool ok = decoder.Decode(&payload[5], payload.size() - 5, [&](const std::vector<uint8_t>& rgba) {
             std::lock_guard lock(g.mutex);
@@ -286,6 +418,7 @@ void NetLoop(Guest& g) {
           });
           if (!ok) {
             waiting_for_key = true;
+            asked_key = NowMs();
             c->Send(kKeyFrame, nullptr, 0);
             decoder.Init();
           }
@@ -331,6 +464,8 @@ void NetLoop(Guest& g) {
       }
       std::lock_guard lock(g.mutex);
       g.conn.reset();
+      if (g.udp) g.udp->Close();
+      g.udp.reset();
       if (!g.stop) {
         g.status.state = State::kFailed;
         g.status.message = "The connection to the host ended.";
@@ -496,7 +631,11 @@ void StopGuest() {
   if (!g_guest) return;
   Guest& g = *g_guest;
   g.stop = true;
-  if (auto c = Conn(g)) c->Close();
+  {
+    std::lock_guard lock2(g.mutex);
+    if (g.conn) g.conn->Close();
+    for (auto& c : g.attempts) c->Close();
+  }
   for (std::thread* t : {&g.net_thread, &g.pad_thread, &g.audio_thread}) {
     if (t->joinable()) t->join();
   }
@@ -526,6 +665,7 @@ bool TakeFrame(uint64_t& seen, std::vector<uint8_t>& rgba) {
 }
 
 void SetGuestPad(int slot) { g_pad_choice = slot; }
+void SetGuestUdpOnly(bool on) { g_udp_only = on; }
 
 }  // namespace coreoflight::coop
 
@@ -541,6 +681,7 @@ bool GuestRunning() { return false; }
 Status GuestStatus() { return {}; }
 bool TakeFrame(uint64_t&, std::vector<uint8_t>&) { return false; }
 void SetGuestPad(int) {}
+void SetGuestUdpOnly(bool) {}
 }  // namespace coreoflight::coop
 
 #endif

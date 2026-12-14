@@ -16,10 +16,11 @@ struct PortMapping {
   // For Remove: where and what.
   std::string control_url, service_type;
   uint16_t port = 0;
+  std::string protocol = "TCP";
 };
 
 // Finds the router (up to ~3 s), learns its internet address and opens TCP `port` to this PC.
-PortMapping OpenPort(uint16_t port);
+PortMapping OpenPort(uint16_t port, const char* protocol = "TCP");
 // Closes it again (when hosting stops).
 void ClosePort(const PortMapping& mapping);
 

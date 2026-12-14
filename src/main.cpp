@@ -102,6 +102,7 @@ struct LaunchOptions {
   std::string coop_join, coop_key;
   std::filesystem::path coop_code_file;
   uint32_t coop_capture_pid = 0;
+  bool coop_udp_only = false;
 };
 
 enum class ParseResult { kOk, kHelp, kError };
@@ -134,6 +135,7 @@ constexpr const char* kUsage =
     "  --coop_join=<code>        Play together: join at start (a join code, or an address with --coop_key)\n"
     "  --coop_key=<key>          the key for --coop_join with an address (test)\n"
     "  --coop_capture_pid=<pid>  send this program's window and sound instead of a game's (test)\n"
+    "  --coop_udp_only           join over UDP only, as through two routers (test)\n"
     "  --                        everything after it is a positional disc path\n";
 
 // The switches are the launcher's whole command line: an unknown one is an error rather than a
@@ -207,6 +209,8 @@ ParseResult ParseArgs(const std::vector<std::string>& args, LaunchOptions& opts,
         opts.coop_join = arg.substr(12);
       } else if (arg.starts_with("--coop_key=")) {
         opts.coop_key = arg.substr(11);
+      } else if (arg == "--coop_udp_only") {
+        opts.coop_udp_only = true;
       } else if (arg.starts_with("--coop_capture_pid=")) {
         // A stand-in for the game in a scripted test: its window and sound are what the host sends.
         opts.coop_capture_pid = uint32_t(std::strtoul(arg.c_str() + 19, nullptr, 10));
@@ -246,6 +250,7 @@ void StartCoopTest(const LaunchOptions& opts, coreoflight::LauncherUi& ui) {
   }
   if (!opts.coop_join.empty()) {
     std::string error;
+    coreoflight::coop::SetGuestUdpOnly(opts.coop_udp_only);
     if (!coreoflight::coop::StartGuest(opts.coop_join, coreoflight::coop::kDefaultPort, opts.coop_key, error)) {
       coreoflight::HubLog("co-op test: joining failed: " + error);
     }
