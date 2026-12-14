@@ -46,6 +46,8 @@ struct RosterFigure {
   std::string category;  // skylander, giant, swapper, trap_master, supercharger, sensei, relic, adventure_key, trophy
   std::string klass;     // the spec's own class ("Series 2 Core", "In-Game Variant", ...)
   std::vector<FigurePart> parts;  // a swapper's two halves, else one
+  // Can't be made blank (Imaginators' toys): unlocked only from a dump of the real toy in the stock.
+  bool needs_dump = false;
 
   bool is_relic() const { return tier == "relics"; }
 };
@@ -80,6 +82,10 @@ struct OwnedFigure {
   std::string source;      // how it was unlocked: "starter_draft", "pack_t2", "elemental_draft", "trade", ...
   long long seen_gold = -1;  // the figure's gold when last banked; -1 before the first look
   int seen_level = -1;       // its level when last looked at
+  // Its figure files, relative to the figure folder with '/' ("Giants/Bouncer.dump"; a swapper's
+  // top, then its bottom). Empty until the launcher made them; the games' portal menu offers a file
+  // only to the player it lists.
+  std::vector<std::string> files;
 };
 
 // A draft in progress: shared `choices`, picked one at a time by the players in `pickers`.
@@ -112,11 +118,15 @@ struct Campaign {
   std::optional<Draft> draft;
   std::vector<Evolution> evolutions;
   std::vector<PendingBonus> bonuses;
+  // Not saved: the needs_dump figures with no dump in the stock right now. The shop leaves them out.
+  std::set<std::string> out_of_stock;
 
   Wallet& wallet(Player p) { return wallets[size_t(p)]; }
   const Wallet& wallet(Player p) const { return wallets[size_t(p)]; }
   bool started() const { return !owned.empty() || draft.has_value(); }
   bool IsUnlocked(const std::string& key) const { return owned.count(key) != 0; }
+  // Locked and in stock: what packs, drafts and the relic shop can hand out.
+  bool Available(const std::string& key) const { return !IsUnlocked(key) && !out_of_stock.count(key); }
   std::optional<Player> OwnerOf(const std::string& key) const;
   std::vector<std::string> OwnedBy(Player p) const;
 
@@ -164,7 +174,7 @@ struct Result {
   std::vector<std::string> keys;  // the figures unlocked
 };
 
-// Figures nobody owns yet in a tier (any tier but "relics").
+// Figures nobody owns yet in a tier, and in stock (any tier but "relics").
 std::vector<const RosterFigure*> LockedInTier(const Roster& roster, const Campaign& campaign, const std::string& tier);
 
 // Starts the campaign's starter draft: 3 random Starter Tier figures, P1 picks one, then P2.
@@ -196,6 +206,10 @@ Result Give(Campaign& campaign, const std::string& key);
 // What the launcher sees on a Soul-Linked figure's file: the gold it gained since the last look
 // goes into its owner's wallet; every 3 levels it gained give a Portal Token.
 void ObserveFigure(Campaign& campaign, const std::string& key, long long gold, int level);
+
+// The owner of a figure file (relative path as in OwnedFigure::files, any case), if the campaign
+// lists it.
+std::optional<Player> OwnerOfFile(const Campaign& campaign, const std::string& relative_path);
 
 // Marks a game's campaign cleared.
 void CompleteEra(Campaign& campaign, const std::string& era);

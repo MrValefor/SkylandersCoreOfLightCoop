@@ -29,6 +29,7 @@ New-Item -ItemType Directory -Force (Join-Path $staging "games") | Out-Null
 Copy-Item $exe $staging
 # The launcher's fallback font (Noto Sans, SIL OFL) for where Windows' Segoe UI isn't there (Wine / Proton).
 Copy-Item -Recurse (Join-Path $repo "fonts") (Join-Path $staging "fonts")
+Copy-Item -Recurse (Join-Path $repo "assets\toy_store") (Join-Path $staging "toy_store")
 # The licenses of the code built into the exe that ask for their notice to go with it (Dear ImGui MIT, zstd BSD;
 # ZArchive's MIT-0 doesn't, it comes along anyway; #166), from the submodules themselves.
 New-Item -ItemType Directory -Force (Join-Path $staging "licenses") | Out-Null

@@ -128,6 +128,7 @@ set(COREOFLIGHT_SOURCES
   src/wiiu_figures.cpp
   src/toy_store/json.cpp
   src/toy_store/toy_store.cpp
+  src/toy_store_ui.cpp
   ${IMGUI_DIR}/imgui.cpp
   ${IMGUI_DIR}/imgui_draw.cpp
   ${IMGUI_DIR}/imgui_tables.cpp
@@ -189,6 +190,10 @@ target_link_libraries(coreoflight PRIVATE coreoflight_zarchive)
 # The fallback font next to the exe (main.cpp LoadFont: where system UI fonts aren't there).
 add_custom_command(TARGET coreoflight POST_BUILD
                    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/fonts $<TARGET_FILE_DIR:coreoflight>/fonts)
+# The Toy Store mod's roster next to the exe (toy_store_ui.cpp reads <exe folder>/toy_store).
+add_custom_command(TARGET coreoflight POST_BUILD
+                   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets/toy_store
+                           $<TARGET_FILE_DIR:coreoflight>/toy_store)
 if(MSVC)
   target_compile_options(coreoflight PRIVATE /W3 /utf-8)
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")

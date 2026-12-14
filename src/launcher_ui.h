@@ -17,6 +17,7 @@
 #include "file_browser.h"
 #include "figure_import.h"
 #include "figures_ui.h"
+#include "toy_store_ui.h"
 #include "game_settings.h"
 #include "games.h"
 #include "hub_settings.h"
@@ -138,6 +139,7 @@ class LauncherUi {
   SettingsLoader hub_loader_;
   SettingsScreen hub_screen_;
   FiguresScreen figures_screen_;
+  ToyStoreScreen toy_store_screen_;  // T: the co-op Toy Store mod (toy_store_ui.h)
   ProfilesScreen profiles_screen_;
   AchievementsScreen achievements_screen_;
   Ds3Screen ds3_screen_;  // R3 / 3: the 3DS games (ds3_ui.h)

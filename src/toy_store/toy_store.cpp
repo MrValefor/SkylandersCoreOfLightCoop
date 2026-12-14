@@ -109,6 +109,7 @@ std::optional<Roster> Roster::FromJson(const Json& json, std::string* error) {
     fig.era = f.Get("era").AsString();
     fig.category = f.Get("category").AsString();
     fig.klass = f.Get("class").AsString();
+    fig.needs_dump = f.Get("needs_dump").AsBool();
     for (const Json& p : f.Get("parts").AsArray()) {
       fig.parts.push_back({uint16_t(p.Get("character_id").AsInt()), uint16_t(p.Get("variant_id").AsInt()),
                            p.Get("catalog_name").AsString()});
@@ -173,6 +174,9 @@ Json Campaign::ToJson() const {
     f["source"] = fig.source;
     f["seen_gold"] = fig.seen_gold;
     f["seen_level"] = fig.seen_level;
+    Json::Array files;
+    for (const std::string& file : fig.files) files.emplace_back(file);
+    f["files"] = std::move(files);
   }
   Json& flags = root["completed"];
   for (const char* era : kEras) flags[era] = completed.count(era) != 0;
@@ -234,6 +238,7 @@ std::optional<Campaign> Campaign::FromJson(const Json& json, std::string* error)
     fig.source = f.Get("source").AsString();
     fig.seen_gold = f.Get("seen_gold").AsInt(-1);
     fig.seen_level = int(f.Get("seen_level").AsInt(-1));
+    for (const Json& file : f.Get("files").AsArray()) fig.files.push_back(file.AsString());
     c.owned[key] = fig;
   }
   for (const char* era : kEras) {
@@ -322,7 +327,7 @@ Price RelicPrice(const RosterFigure& relic) {
 std::vector<const RosterFigure*> LockedInTier(const Roster& roster, const Campaign& campaign, const std::string& tier) {
   std::vector<const RosterFigure*> out;
   for (const RosterFigure& f : roster.figures()) {
-    if (f.tier == tier && !campaign.IsUnlocked(f.key)) out.push_back(&f);
+    if (f.tier == tier && campaign.Available(f.key)) out.push_back(&f);
   }
   return out;
 }
@@ -377,7 +382,7 @@ Result StartElementalDraft(const Roster& roster, Campaign& campaign, Player play
   if (!CanPay(w, kElementalDraftPrice)) return {false, "Needs " + PriceText(kElementalDraftPrice) + "."};
   std::vector<const RosterFigure*> pool;
   for (const RosterFigure& f : roster.figures()) {
-    if (!f.is_relic() && f.element == element && !campaign.IsUnlocked(f.key)) pool.push_back(&f);
+    if (!f.is_relic() && f.element == element && campaign.Available(f.key)) pool.push_back(&f);
   }
   if (pool.empty()) return {false, "No locked " + element + " figures left."};
   pool = Sample(std::move(pool), 3, rng);
@@ -428,6 +433,7 @@ Result BuyRelic(const Roster& roster, Campaign& campaign, Player player, const s
   const RosterFigure* fig = roster.Find(key);
   if (!fig || !fig->is_relic()) return {false, "Not in the relic section."};
   if (campaign.IsUnlocked(key)) return {false, fig->name + " is already owned."};
+  if (campaign.out_of_stock.count(key)) return {false, fig->name + " needs a dump of the real toy in the stock folder."};
   const Price price = RelicPrice(*fig);
   Wallet& w = campaign.wallet(player);
   if (!CanPay(w, price)) return {false, "Needs " + PriceText(price) + "."};
@@ -468,6 +474,23 @@ void ObserveFigure(Campaign& campaign, const std::string& key, long long gold, i
   // Gold spent in the game (upgrades, hats) lowers the mark, so only new gold counts later.
   fig.seen_gold = gold;
   fig.seen_level = std::max(fig.seen_level, level);
+}
+
+std::optional<Player> OwnerOfFile(const Campaign& campaign, const std::string& relative_path) {
+  auto fold = [](std::string s) {
+    for (char& c : s) {
+      if (c == '\\') c = '/';
+      if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+    }
+    return s;
+  };
+  const std::string want = fold(relative_path);
+  for (const auto& [key, fig] : campaign.owned) {
+    for (const std::string& file : fig.files) {
+      if (fold(file) == want) return fig.owner;
+    }
+  }
+  return std::nullopt;
 }
 
 void CompleteEra(Campaign& campaign, const std::string& era) {

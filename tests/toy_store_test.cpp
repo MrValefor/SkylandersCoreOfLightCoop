@@ -20,6 +20,13 @@ static int g_failures = 0;
     }                                                                        \
   } while (0)
 
+static OwnedFigure MakeOwned(Player owner, const char* source) {
+  OwnedFigure fig;
+  fig.owner = owner;
+  fig.source = source;
+  return fig;
+}
+
 static void TestJson() {
   std::string error;
   auto j = Json::Parse(R"({"a": [1, 2.5, "xé\n"], "b": {"c": null, "d": true}})", &error);
@@ -113,7 +120,7 @@ static bool IsSameCharacter(const Roster& roster, const std::string& a, const st
 static void TestReposeEvolution(const Roster& roster) {
   Campaign c;
   std::mt19937 rng(4);
-  c.owned["5-0"] = {Player::kP1, "starter_draft"};  // Terrafin
+  c.owned["5-0"] = MakeOwned(Player::kP1, "starter_draft");  // Terrafin
   // Buy out Tier 2: Terrafin (Series 2) and Knockout Terrafin (Series 3) take Terrafin's progress.
   c.wallet(Player::kP1).gold = 10000LL * 200;
   while (BuyPack(roster, c, Player::kP1, Pack::kTier2, Pay::kGold, rng).ok) {
@@ -151,8 +158,8 @@ static void TestSequelDraft(const Roster& roster) {
 
 static void TestTradingAndBanking() {
   Campaign c;
-  c.owned["21-0"] = {Player::kP1, "starter_draft"};
-  c.owned["27-0"] = {Player::kP2, "starter_draft"};
+  c.owned["21-0"] = MakeOwned(Player::kP1, "starter_draft");
+  c.owned["27-0"] = MakeOwned(Player::kP2, "starter_draft");
   CHECK(!Trade(c, "21-0", "21-0").ok);
   CHECK(Trade(c, "21-0", "27-0").ok);
   CHECK(c.OwnerOf("21-0") == Player::kP2 && c.OwnerOf("27-0") == Player::kP1);
@@ -166,6 +173,33 @@ static void TestTradingAndBanking() {
   CHECK(c.wallet(Player::kP1).gold == 1000 && c.wallet(Player::kP1).tokens == 1);
   ObserveFigure(c, "21-0", 700, 7);  // new gold after spending counts
   CHECK(c.wallet(Player::kP1).gold == 1500);
+}
+
+static void TestStock(const Roster& roster) {
+  // Imaginators' toys need a real dump: without one in stock the shop doesn't offer them.
+  Campaign c;
+  for (const RosterFigure& f : roster.figures()) {
+    if (f.needs_dump) c.out_of_stock.insert(f.key);
+  }
+  CHECK(c.out_of_stock.size() > 40);
+  std::mt19937 rng(7);
+  c.wallet(Player::kP1).tokens = 3 * 200;
+  while (BuyPack(roster, c, Player::kP1, Pack::kTier4, Pay::kTokens, rng).ok) {
+  }
+  for (const auto& [key, owned] : c.owned) CHECK(!roster.Find(key)->needs_dump);
+  const RosterFigure* sensei = nullptr;
+  for (const RosterFigure& f : roster.figures()) {
+    if (f.needs_dump && !f.is_relic()) sensei = &f;
+  }
+  CHECK(sensei && sensei->game == "Imaginators");
+  c.out_of_stock.erase(sensei->key);  // a dump of it came into the stock
+  CHECK(BuyPack(roster, c, Player::kP1, Pack::kTier4, Pay::kTokens, rng).ok);
+  CHECK(c.IsUnlocked(sensei->key));
+  c.wallet(Player::kP2).gold = 100000;
+  const RosterFigure* chest = roster.Find("235-20481");
+  CHECK(chest && chest->needs_dump);
+  c.out_of_stock.insert("235-20481");
+  CHECK(!BuyRelic(roster, c, Player::kP2, "235-20481").ok);
 }
 
 static void TestLevelCaps(const Roster& roster) {
@@ -186,6 +220,10 @@ static void TestSaveLoad(const Roster& roster, const std::filesystem::path& dir)
   PickDraft(roster, c, Player::kP1, c.draft->choices[0]);
   CompleteEra(c, "ssa");
   c.evolutions.push_back({"5-0", "5-6145", Player::kP2});
+  c.owned["2004-8192"] = MakeOwned(Player::kP2, "pack_t3");
+  c.owned["2004-8192"].files = {"Swap Force/Blast Zone Top.dump", "Swap Force/Blast Zone Bottom.dump"};
+  CHECK(OwnerOfFile(c, "swap force\\blast zone bottom.DUMP") == Player::kP2);
+  CHECK(!OwnerOfFile(c, "Swap Force/Wash Buckler Top.dump"));
   const auto path = dir / "campaign_save.json";
   std::string error;
   CHECK(c.Save(path, &error));
@@ -225,6 +263,7 @@ int main(int argc, char** argv) {
   TestReposeEvolution(*roster);
   TestSequelDraft(*roster);
   TestTradingAndBanking();
+  TestStock(*roster);
   TestLevelCaps(*roster);
   TestSaveLoad(*roster, dir);
   std::filesystem::remove_all(dir);

@@ -101,6 +101,7 @@ if [ ! -f "$stage/LICENSE-SDL3.txt" ]; then
 fi
 
 cp -r "$repo/fonts" "$stage/fonts"
+cp -r "$repo/assets/toy_store" "$stage/toy_store"
 cp "$repo/LICENSE" "$stage/LICENSE"
 # The notices of the code built into the launcher (Dear ImGui MIT, zstd BSD, ZArchive MIT-0; #166).
 mkdir -p "$stage/licenses"

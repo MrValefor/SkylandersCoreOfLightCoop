@@ -394,6 +394,7 @@ void LauncherUi::ApplyHubSettings() {
   browser_.Init(regular_, bold_, german_);
   folder_browser_.Init(regular_, bold_, german_, true);
   figures_screen_.Init(regular_, bold_, german_);
+  toy_store_screen_.Init(regular_, bold_, launcher_dir_);
   profiles_screen_.Init(regular_, bold_, german_);
   achievements_screen_.Init(regular_, bold_, german_);
   ds3_screen_.Init(regular_, bold_, german_);
@@ -1803,6 +1804,7 @@ bool LauncherUi::Draw(float width, float height) {
                        : achievements_screen_.is_open() ? "achievements"
                        : ds3_screen_.is_open()          ? "3ds"
                        : figures_screen_.is_open()      ? "figures"
+                       : toy_store_screen_.is_open()    ? "toy_store"
                        : hub_screen_.is_open() || settings_.is_open() ? "settings"
                                                                       : "launcher";
   const double now = ImGui::GetTime();
@@ -3421,6 +3423,11 @@ bool LauncherUi::DrawScreens(float width, float height) {
     }
     return true;
   }
+  if (toy_store_screen_.is_open()) {
+    toy_store_screen_.set_game_running(!running_key_.empty());
+    toy_store_screen_.Draw(width, height);
+    return true;
+  }
   if (figures_screen_.is_open()) {
     figures_screen_.set_game_running(!running_key_.empty());
     figures_screen_.Draw(width, height);
@@ -3721,6 +3728,15 @@ bool LauncherUi::DrawScreens(float width, float height) {
   if (ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false) || ImGui::IsKeyPressed(ImGuiKey_F, false)) {
     figures_screen_.Configure(hub_.figures_only_mine, hub_.figures_marks, hub_.figures_progress);
     figures_screen_.Open(FiguresDir());
+  }
+  // L3 / T: the co-op Toy Store mod (toy_store_ui.h), on the chosen game's campaign.
+  if (ImGui::IsKeyPressed(ImGuiKey_GamepadL3, false) || ImGui::IsKeyPressed(ImGuiKey_T, false)) {
+    std::string era = "ssa";
+    if (selected_ < AllGames().size()) {
+      const std::string key = AllGames()[selected_].key;
+      era = key == "swapforce" ? "swap_force" : key == "trapteam" ? "trap_team" : key;
+    }
+    toy_store_screen_.Open(FiguresDir(), era);
   }
   // LB / Q: the launcher's own settings (hub_settings.h); a click on a pad at the top: their
   // "Controller" page.

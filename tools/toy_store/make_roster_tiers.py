@@ -58,6 +58,11 @@ ERAS = {
     "Imaginators": "imaginators",
 }
 
+# Games whose toys can't be made blank (Imaginators' carry 32 bytes in sector 0 that the game checks
+# and only a dump of the real toy has): "needs_dump" figures are unlocked from the owner's own dumps
+# in the Toy Store's stock folder, and only while one of them is there.
+NEEDS_DUMP_GAMES = {"Imaginators"}
+
 RELIC_CATEGORIES = {
     "Utility Relic": "relic",
     "Gold Booster": "relic",
@@ -200,6 +205,7 @@ def build(catalog):
                 "era": ERAS[game],
                 "category": mod_category(main, catalog),
                 "class": klass,
+                "needs_dump": game in NEEDS_DUMP_GAMES,
                 "parts": [{"character_id": c["id"], "variant_id": c["variant"], "catalog_name": c["name"]}
                           for c in match],
             })
@@ -222,6 +228,7 @@ def build(catalog):
             "era": ERAS[game],
             "category": RELIC_CATEGORIES[klass],
             "class": klass,
+            "needs_dump": game in NEEDS_DUMP_GAMES,
             "parts": [{"character_id": main["id"], "variant_id": main["variant"], "catalog_name": main["name"]}],
         })
     return {
