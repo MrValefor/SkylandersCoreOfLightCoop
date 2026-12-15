@@ -17,6 +17,7 @@
 #include "file_browser.h"
 #include "figure_import.h"
 #include "figures_ui.h"
+#include "coop_ui.h"
 #include "toy_store_ui.h"
 #include "game_settings.h"
 #include "games.h"
@@ -69,6 +70,8 @@ class LauncherUi {
   void ToggleFullscreen();
   // --fullscreen: fullscreen for this start, the setting left as it is (F11 then saves as usual).
   void StartFullscreen() { fullscreen_forced_ = true; }
+  // Play together's page (coop_ui.h), from the command line.
+  void OpenCoop() { coop_screen_.Open(); }
 
  private:
   void Start(size_t index);
@@ -139,6 +142,7 @@ class LauncherUi {
   SettingsLoader hub_loader_;
   SettingsScreen hub_screen_;
   FiguresScreen figures_screen_;
+  CoopScreen coop_screen_;  // L2 / N: online co-op (coop_ui.h)
   ToyStoreScreen toy_store_screen_;  // T: the co-op Toy Store mod (toy_store_ui.h)
   ProfilesScreen profiles_screen_;
   AchievementsScreen achievements_screen_;

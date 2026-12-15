@@ -18,6 +18,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #ifdef _WIN32
@@ -25,8 +26,10 @@
 #endif
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "imgui.h"
@@ -37,6 +40,7 @@
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_sdl3.h"
 #endif
+#include "coop/coop.h"
 #include "disc_report.h"
 #include "gpu_tier.h"
 #include "hints.h"
@@ -93,6 +97,12 @@ struct LaunchOptions {
   std::string wiiu_figures;
   bool fullscreen_arg = false;
   bool test_crash = false;
+  // Online co-op tests (coop.h): host on this port, join this code / address, capture this process.
+  int coop_host = 0;
+  std::string coop_join, coop_key;
+  std::filesystem::path coop_code_file;
+  uint32_t coop_capture_pid = 0;
+  bool coop_udp_only = false;
 };
 
 enum class ParseResult { kOk, kHelp, kError };
@@ -120,6 +130,12 @@ constexpr const char* kUsage =
     "  --wiiu_figures=<spec>     Wii U figures test\n"
     "  --ds3_package_zip=<zip>   a 3DS screen game package from a local ZIP\n"
     "  --test_crash              crash on purpose, to see the crash lines (test)\n"
+    "  --coop_host=<port>        Play together: host at start (test)\n"
+    "  --coop_code_file=<file>   write the host's join code there (test)\n"
+    "  --coop_join=<code>        Play together: join at start (a join code, or an address with --coop_key)\n"
+    "  --coop_key=<key>          the key for --coop_join with an address (test)\n"
+    "  --coop_capture_pid=<pid>  send this program's window and sound instead of a game's (test)\n"
+    "  --coop_udp_only           join over UDP only, as through two routers (test)\n"
     "  --                        everything after it is a positional disc path\n";
 
 // The switches are the launcher's whole command line: an unknown one is an error rather than a
@@ -185,6 +201,19 @@ ParseResult ParseArgs(const std::vector<std::string>& args, LaunchOptions& opts,
         // The 3DS screen's game package from a local ZIP (ds3_games.h, read there through LaunchArgs).
       } else if (arg == "--test_crash") {
         opts.test_crash = true;
+      } else if (arg.starts_with("--coop_host=")) {
+        opts.coop_host = std::atoi(arg.c_str() + 12);
+      } else if (arg.starts_with("--coop_code_file=")) {
+        opts.coop_code_file = coreoflight::PathFromUtf8(arg.substr(17));
+      } else if (arg.starts_with("--coop_join=")) {
+        opts.coop_join = arg.substr(12);
+      } else if (arg.starts_with("--coop_key=")) {
+        opts.coop_key = arg.substr(11);
+      } else if (arg == "--coop_udp_only") {
+        opts.coop_udp_only = true;
+      } else if (arg.starts_with("--coop_capture_pid=")) {
+        // A stand-in for the game in a scripted test: its window and sound are what the host sends.
+        opts.coop_capture_pid = uint32_t(std::strtoul(arg.c_str() + 19, nullptr, 10));
       } else {
         error = "unknown option: " + arg;
         return ParseResult::kError;
@@ -194,6 +223,39 @@ ParseResult ParseArgs(const std::vector<std::string>& args, LaunchOptions& opts,
     }
   }
   return ParseResult::kOk;
+}
+
+// Online co-op from the command line (scripted tests): host, join, a stand-in for the game.
+void StartCoopTest(const LaunchOptions& opts, coreoflight::LauncherUi& ui) {
+  if (opts.coop_capture_pid) coreoflight::coop::SetGameProcess(opts.coop_capture_pid);
+  if (opts.coop_host > 0 && opts.coop_host < 65536) {
+    std::string error;
+    if (!coreoflight::coop::StartHost(uint16_t(opts.coop_host), coreoflight::coop::MakeKey(), error)) {
+      coreoflight::HubLog("co-op test: hosting failed: " + error);
+    } else if (!opts.coop_code_file.empty()) {
+      // The code once the router was asked (at most ~10 s), for the test's guest.
+      const auto file = opts.coop_code_file;
+      std::thread([file] {
+        for (int i = 0; i < 200; ++i) {
+          const std::string code = coreoflight::coop::HostStatus().join_code;
+          if (!code.empty()) {
+            std::ofstream(file, std::ios::binary) << code;
+            return;
+          }
+          std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+      }).detach();
+    }
+    ui.OpenCoop();
+  }
+  if (!opts.coop_join.empty()) {
+    std::string error;
+    coreoflight::coop::SetGuestUdpOnly(opts.coop_udp_only);
+    if (!coreoflight::coop::StartGuest(opts.coop_join, coreoflight::coop::kDefaultPort, opts.coop_key, error)) {
+      coreoflight::HubLog("co-op test: joining failed: " + error);
+    }
+    ui.OpenCoop();
+  }
 }
 
 // The part of a start that needs no window or device: --help, a bad command line, and the headless
@@ -736,6 +798,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   g_ui = &ui;
   if (!opts.iso.empty()) ui.AddDisc(opts.iso);
   DragAcceptFiles(hwnd, TRUE);
+  StartCoopTest(opts, ui);
 
   bool running = true;
   HANDLE game = nullptr;
@@ -808,6 +871,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
       game = nullptr;
       game_shown = false;
       g_game_running = false;
+      coreoflight::coop::SetGameProcess(0);
       g_focus_log_until = GetTickCount64() + 30000;
       ui.GameEnded();
       ui.GameExitCode(code);
@@ -879,9 +943,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
       game_shown = false;
       g_game_running = true;
       coreoflight::HubLog("game: started, process " + std::to_string(GetProcessId(game)));
+      coreoflight::coop::SetGameProcess(GetProcessId(game));  // a co-op host sends its window and sound
     }
   }
 
+  coreoflight::coop::StopHost();  // online co-op's threads end before the launcher does
+  coreoflight::coop::StopGuest();
   coreoflight::ReleaseTextures();
   ImGui_ImplDX11_Shutdown();
   ImGui_ImplWin32_Shutdown();

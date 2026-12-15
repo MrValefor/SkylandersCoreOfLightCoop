@@ -129,6 +129,13 @@ set(COREOFLIGHT_SOURCES
   src/toy_store/json.cpp
   src/toy_store/toy_store.cpp
   src/toy_store_ui.cpp
+  src/coop/coop_net.cpp
+  src/coop/coop_media.cpp
+  src/coop/coop_host.cpp
+  src/coop/coop_guest.cpp
+  src/coop/upnp.cpp
+  src/coop/udp_link.cpp
+  src/coop_ui.cpp
   ${IMGUI_DIR}/imgui.cpp
   ${IMGUI_DIR}/imgui_draw.cpp
   ${IMGUI_DIR}/imgui_tables.cpp
@@ -160,7 +167,9 @@ if(WIN32)
   # IMGUI_IMPL_WIN32_DISABLE_GAMEPAD: the launcher reads every XInput pad itself (pad_state.h).
   target_compile_definitions(coreoflight PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
                                                  IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
-  target_link_libraries(coreoflight PRIVATE skylanders_portal_figures skylanders_alchemy d3d11 dxgi d3dcompiler bcrypt shell32 ole32 windowscodecs winmm winhttp)
+  target_link_libraries(coreoflight PRIVATE skylanders_portal_figures skylanders_alchemy d3d11 dxgi d3dcompiler bcrypt shell32 ole32 windowscodecs winmm winhttp
+                                             # Online co-op (src/coop): sockets, H.264, sound, window capture.
+                                             ws2_32 iphlpapi mfplat mfuuid wmcodecdspuuid mmdevapi windowsapp)
 else()
   find_package(OpenGL REQUIRED)
   find_package(SDL3 REQUIRED CONFIG)

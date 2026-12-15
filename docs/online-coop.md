@@ -4,6 +4,26 @@ Status: proposal, nothing built (Phase 4, #1 #2 #3). Building it is a separate d
 Written for SwapForceRecomp and moved here (its #28, #29, #30): every recompiled game has the
 same software portal from `skylanders-portal`, so the design applies to all of them.
 
+## First version (this fork, 2026-12)
+
+Built in this fork as "Play together" (L2 / N on the main screen), src/coop and src/coop_ui.cpp.
+Windows only.
+
+- **Host:** hosting asks the router to open the port (UPnP) and shows a join code (`SKY-...`): key,
+  port and every address the guest may reach it on (the router's internet address, IPv6, the home
+  network's). The running game's window is captured with Windows Graphics Capture, scaled to
+  1280x720 and encoded as H.264 with Windows' own encoder (30 fps, 6 Mbit/s); its sound with
+  process loopback (the whole PC's sound where Windows can't take one program's), sent as 16-bit
+  PCM.
+- **Pad:** the guest's controller goes into the games' network pad (skylanders-portal
+  `network_pad.h`), so no game needs a change.
+- **Guest:** only Core of Light. It pastes the code, tries every address at once and shows the
+  picture full screen; Esc leaves.
+- **Connection:** one TCP connection. The guest proves the key (SHA-256 over a challenge) before
+  anything else is read. Not encrypted yet. A slow connection sends fewer pictures, none are lost.
+- **Not yet:** hole punching for routers without UPnP (needs UDP and the address from a STUN
+  server), the guest's own figures, encryption, Opus sound.
+
 ## Goal
 
 Two players in two homes play a recompiled Skylanders game together. The host runs the game; the
