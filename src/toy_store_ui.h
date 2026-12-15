@@ -1,8 +1,10 @@
 #pragma once
 
 // The Toy Store (T on the main screen): the co-op progression mod's shop, drafts and Soul-Linked
-// rosters, drawn with plain ImGui widgets in two columns (tools/toy_store/spec/mod_rules_spec.csv,
-// section 6). The rules are toy_store/toy_store.h; this screen loads the roster, keeps
+// rosters in two framed columns under a header with both wallets (tools/toy_store/spec/
+// mod_rules_spec.csv, section 6; the layout after the owner's mockups, 2026-12-15): the economy on the
+// left, the draft cards and the rosters on the right. Figure pictures and element symbols are the
+// ones the games left in Pictures; without them each shows as its element's colour and initial. The rules are toy_store/toy_store.h; this screen loads the roster, keeps
 // campaign_save.json in the figure folder and turns unlocks into figure files there.
 
 #include <filesystem>
@@ -12,9 +14,9 @@
 #include <string>
 #include <vector>
 
+#include "hints.h"
+#include "imgui.h"
 #include "toy_store/toy_store.h"
-
-struct ImFont;
 
 namespace coreoflight {
 
@@ -36,10 +38,19 @@ class ToyStoreScreen {
   static std::filesystem::path StockDir(const std::filesystem::path& figures_dir);
 
  private:
-  void DrawHeader(float u);
+  void DrawHeader(ImVec2 a, ImVec2 b, float u);
   void DrawShop(float u);
   void DrawRight(float u);
+  void DrawDraft(float u);
   void DrawRoster(toy_store::Player player, float u);
+  void DrawTradingPost(float u);
+  void DrawFooter(float width, float height, float u);
+  // A figure's picture as a game left it (cached per figure), or none.
+  ImTextureID Picture(const toy_store::RosterFigure& f);
+  // The figure's picture in a circle at `c`, or its element's colour and initial.
+  void DrawPortrait(ImDrawList* dl, const toy_store::RosterFigure& f, ImVec2 c, float r, float u);
+  // An element's symbol as the newest game that has one left it, or none.
+  ImTextureID ElementPicture(const std::string& element);
   // Saves the campaign; a failure shows in the message line.
   void Save();
   // Makes the figure files of every unlock that has none yet (blank toys, as the portal menu's
@@ -70,6 +81,10 @@ class ToyStoreScreen {
   void Reload();
   std::mt19937 rng_{std::random_device{}()};
   std::map<std::string, std::vector<std::filesystem::path>> stock_;  // "<id>-<variant>" -> dumps
+
+  std::map<std::string, std::filesystem::path> pictures_;  // roster key -> picture (empty: none)
+  std::map<std::string, std::filesystem::path> element_pictures_;
+  HintRowFit hint_row_;       // the footer, smaller when it doesn't fit
 
   int element_ = 0;           // the Elemental Draft's element (index into kElements)
   std::string trade_[2];      // the Trading Post's chosen figure of each player
